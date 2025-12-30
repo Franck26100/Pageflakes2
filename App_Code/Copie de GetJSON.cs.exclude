@@ -1,0 +1,207 @@
+﻿using System;
+using System.Web;
+using System.Web.Script.Serialization;
+
+public class GetJSON : IHttpHandler
+{
+    public void ProcessRequest(HttpContext context)
+    {
+        HttpResponse response = context.Response;
+        response.Cache.SetCacheability(HttpCacheability.NoCache);
+        response.ContentType = "application/javascript";
+
+        // Objet JSON complet
+        var jsonData = new
+        {
+            __Type = "Pageflakes.ObjectModel.PageflakeInfo, PageFlakes.ObjectModel",
+            VersionSuffix = "217fr",
+            Language = "fr",
+            DomainID = 1,
+            LanguageID = 1,
+            UserUniqueName = "franckMdeRomans",
+            UserFullName = "Franck",
+            UserGUID = Guid.NewGuid().ToString(),
+            UserVersionNo = 354,
+            CurrentPageID = 33874442,
+            CurrentPageVersionNo = 9,
+            IsSubscribedForNewsletter = false,
+            ViewingPageOf = "franckMdeRomans",
+
+            // === Template ===
+            Template = new
+            {
+                __Type = "Pageflakes.ObjectModel.Template, PageFlakes.ObjectModel",
+                ModuleHtml = "<div class='flake_placeholder'></div>",
+                StylesheetHref = "/App_Themes/T12/s.axd?s=CSS1&h=www.pageflakes.com&l=fr&v=&b=Mozilla&m=5&t=T12",
+                PopupHtml = "<div class='popup_placeholder'></div>",
+                ThemePath = "/App_Themes/T12/"
+            },
+
+            // === Thème courant ===
+            CurrentPageTheme = new
+            {
+                __Type = "Pageflakes.ObjectModel.PageTheme2, PageFlakes.ObjectModel",
+                IsCustomTheme = false,
+                ThemeName = "Cool Blue",
+                CanEdit = false,
+                CanDelete = false,
+                ThemeID = 12,
+                VersionNo = 4,
+                CSS = ".menu a { color:#ffffff; font-weight:bold; }",
+                PreviewGraphics = "App_Themes/Purple_Unified/ThemePreview.png",
+                Properties = new { },
+                ThemeHandlerUrl = "/p.axd?i=12&t=&h=www.Pageflakes.com&v=4",
+                ThemeShortcut = "T12",
+                PreviewHandlerUrl = "App_Themes/Purple_Unified/ThemePreview.png"
+            },
+
+            // === Pages ===
+            Pages = new object[]
+            {
+                new {
+                    __Type = "Pageflakes.ObjectModel.PageSetting, PageFlakes.ObjectModel",
+                    ID = 25509228,
+                    VersionNo = 78,
+                    Name = "Essais des pages",
+                    OrderNo = 1,
+                    SharingStatus = 0,
+                    ColumnCount = 4,
+                    OwnerName = "franckMdeRomans",
+                    OwnerFullname = "Franck",
+                    IsPublished = false,
+                    IsOwner = true,
+                    ColumnSizes = "25%,25%,25%,25%",
+                    Theme = new {
+                        __Type = "Pageflakes.ObjectModel.PageTheme2, PageFlakes.ObjectModel",
+                        ThemeName = "Shoes",
+                        ThemeID = 386,
+                        VersionNo = 3,
+                        CSS = "body { background: url('__IMG_PATH__ImageFile.ashx?eco_storageId=18705'); }"
+                    }
+                },
+                new {
+                    __Type = "Pageflakes.ObjectModel.PageSetting, PageFlakes.ObjectModel",
+                    ID = 32864156,
+                    VersionNo = 18,
+                    Name = "My New Page",
+                    OrderNo = 1,
+                    SharingStatus = 1,
+                    ColumnCount = 3,
+                    OwnerName = "franckMdeRomans",
+                    OwnerFullname = "Franck",
+                    IsPublished = true,
+                    IsOwner = true,
+                    ColumnSizes = "33%,33%,33%",
+                    Theme = new {
+                        __Type = "Pageflakes.ObjectModel.PageTheme2, PageFlakes.ObjectModel",
+                        ThemeName = "Zune",
+                        ThemeID = 564,
+                        VersionNo = 1,
+                        CSS = "body { background-color: #ccc5b2; }"
+                    }
+                },
+                new {
+                    __Type = "Pageflakes.ObjectModel.PageSetting, PageFlakes.ObjectModel",
+                    ID = 33874337,
+                    VersionNo = 0,
+                    Name = "My New Page",
+                    OrderNo = 1,
+                    SharingStatus = 0,
+                    ColumnCount = 3,
+                    OwnerName = "franckMdeRomans",
+                    OwnerFullname = "Franck",
+                    IsPublished = false,
+                    IsOwner = true,
+                    ColumnSizes = "33%,33%,33%",
+                    Theme = new {
+                        __Type = "Pageflakes.ObjectModel.PageTheme2, PageFlakes.ObjectModel",
+                        ThemeName = "Cool Blue",
+                        ThemeID = 12,
+                        VersionNo = 4,
+                        CSS = ".menu a { color:#ffffff; font-weight:bold; }"
+                    }
+                },
+                new {
+                    __Type = "Pageflakes.ObjectModel.PageSetting, PageFlakes.ObjectModel",
+                    ID = 33874442,
+                    VersionNo = 9,
+                    Name = "My New Page",
+                    OrderNo = 1,
+                    SharingStatus = 0,
+                    ColumnCount = 3,
+                    OwnerName = "franckMdeRomans",
+                    OwnerFullname = "Franck",
+                    IsPublished = false,
+                    IsOwner = true,
+                    ColumnSizes = "33%,33%,33%",
+                    Modules = new object[]
+                    {
+                        new {
+                            __Type = "Pageflakes.ObjectModel.Module, PageFlakes.ObjectModel",
+                            id = "m313466497",
+                            title = "Weather Channel",
+                            url = "__WEATHERCOMFLAKE__"
+                        },
+                        new {
+                            __Type = "Pageflakes.ObjectModel.Module, PageFlakes.ObjectModel",
+                            id = "m313466442",
+                            title = "Anything Flake2",
+                            url = "__HTML_FLAKE__"
+                        }
+                    },
+                    Theme = new {
+                        __Type = "Pageflakes.ObjectModel.PageTheme2, PageFlakes.ObjectModel",
+                        ThemeName = "Cool Blue",
+                        ThemeID = 12,
+                        VersionNo = 4,
+                        CSS = ".menu a { color:#ffffff; font-weight:bold; }"
+                    }
+                }
+            },
+
+            SearchEngine = 0,
+            ShowSearchBar = true,
+            IsAnonymous = false,
+            IsMySite = true,
+            PageSharedWithMeCount = 0,
+            Channels = (object)null,
+            IsFirstVisit = false,
+            ShowWelcomeWizard = false,
+            ErrorMsg = "",
+
+            // === Infos utilisateur ===
+            My = new
+            {
+                __Type = "Pageflakes.ObjectModel.UserMetadata, PageFlakes.ObjectModel",
+                UniqueName = "franckMdeRomans",
+                Interests = new string[] { "everythings" },
+                Country = "France",
+                City = "Valence",
+                Timezone = 100,
+                FirstName = "Franck",
+                LastName = "Marquis",
+                Profile = new
+                {
+                    Language = "fr",
+                    WelcomeWizardCompleted = "True",
+                    IsRealUser = "True",
+                    CurrentPageID = "33874442",
+                    PageOrder = "25509228,32864156,33874337,33874442"
+                }
+            },
+
+            IsCurrentPageLoaded = true
+        };
+
+        // Sérialisation en JSON
+        var serializer = new JavaScriptSerializer();
+        string json = serializer.Serialize(jsonData);
+
+        // Encapsulation dans un script auto-exécuté
+        response.Write(";(function(){ window.__json = true; window.startupInfo = ");
+        response.Write(json);
+        response.Write("; window.__preCachedRSS = null; })();");
+    }
+
+    public bool IsReusable { get { return true; } }
+}

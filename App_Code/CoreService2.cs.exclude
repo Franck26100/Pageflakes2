@@ -1,0 +1,1403 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Configuration;
+using System.Data.SqlClient;
+using System.Linq;
+using System.Text;
+using System.Web;
+using System.Web.Profile;
+using System.Web.Script.Services;
+using System.Web.Security;
+using System.Web.Services;
+
+namespace Pageflakes
+{
+    [WebService(Namespace = "http://Pageflakes.com/")]
+    [WebServiceBinding(ConformsTo = WsiProfiles.BasicProfile1_1)]
+    [ScriptService]
+    public class CoreServices : WebService
+    {
+        // ----------------------------------------
+        // Infrastructure
+        // ----------------------------------------
+        private string ConnectionString => ConfigurationManager.ConnectionStrings["LocalSqlServer"].ConnectionString;
+
+        private int CurrentUserId()
+        {
+            var user = Membership.GetUser();
+            if (user == null) return 0;
+            // Assumes ProviderUserKey is int; adapt if Guid
+            return user.ProviderUserKey is int i ? i : 0;
+        }
+        private string GetSiteContents(string sqlFunc, string sqlName, string valueName)
+        {
+            try
+            {
+                using (var conn = new SqlConnection(ConnectionString))                
+                using (var cmd = new SqlCommand(sqlFunc,conn))
+                {
+                    cmd.CommandType = CommandeType.StroredProcedure;
+                    cmd.Parameters.AddWithValue(sqlName, valueName);
+                    conn.Open();
+                    var result= cmd.ExecuteScalar();
+                    if(result == null || result == DBNull.Value)
+                    {
+                        return "Database Error: No Result";
+                    }
+                    return result.ToString();
+                }
+            }
+            catch(SqlException ex)
+            {
+                return "Database Error: " + ex.Message;
+            }
+            catch(Exception e)
+            {
+                return "Error: " + e.Message;
+            }
+        }
+
+        private static class JsonResult
+        {
+            public static object Ok(object data = null) => new { Success = true, Data = data };
+            public static object Fail(string error) => new { Success = false, Error = error };
+        }
+
+        // ----------------------------------------
+        // Authentification & profil
+        // ----------------------------------------
+        [WebMethod]
+        [ScriptMethod(ResponseFormat = ResponseFormat.Json)]
+        public object Login(string username, string password, bool rememberme)
+        {
+            bool success = Membership.ValidateUser(username, password);
+            if (success) FormsAuthentication.SetAuthCookie(username, rememberme);
+            return new { Success = success, User = username };
+        }
+
+        [WebMethod]
+        [ScriptMethod(ResponseFormat = ResponseFormat.Json)]
+        public object GetUserEmail()
+        {
+            var u = Membership.GetUser();
+            return JsonResult.Ok(new { Email = u?.Email });
+        }
+
+        [WebMethod]
+        [ScriptMethod(ResponseFormat = ResponseFormat.Json)]
+        public object SaveUserProfile(string profileString)
+        {
+            try
+            {
+                var profile = HttpContext.Current.Profile;
+                profile["ProfileJson"] = profileString;
+                profile.Save();
+                return JsonResult.Ok(new { Saved = true });
+            }
+            catch (Exception ex) { return JsonResult.Fail(ex.Message); }
+        }
+
+        [WebMethod]
+        [ScriptMethod(ResponseFormat = ResponseFormat.Json)]
+        public object GetUserProfile()
+        {
+            var profile = HttpContext.Current.Profile;
+            return JsonResult.Ok(new { ProfileJson = profile["ProfileJson"] as string ?? "{}" });
+        }
+
+        [WebMethod]
+        [ScriptMethod(ResponseFormat = ResponseFormat.Json)]
+        public object ChangePassword(string oldPassword, string newPassword)
+        {
+            var user = Membership.GetUser();
+            if (user == null) return JsonResult.Fail("NotAuthenticated");
+            try
+            {
+                bool ok = user.ChangePassword(oldPassword, newPassword);
+                return JsonResult.Ok(new { Changed = ok });
+            }
+            catch (Exception ex) { return JsonResult.Fail(ex.Message); }
+        }
+
+        [WebMethod]
+        [ScriptMethod(ResponseFormat = ResponseFormat.Json)]
+        public object UsernameAvailable(string uniquename)
+        {
+            var u = Membership.GetUser(uniquename);
+            return JsonResult.Ok(new { Available = (u == null) });
+        }
+
+        [WebMethod]
+        [ScriptMethod(ResponseFormat = ResponseFormat.Json)]
+        public object ValidateUniqename(string uniqueName)
+        {
+            bool valid = !string.IsNullOrWhiteSpace(uniqueName) && uniqueName.Length >= 3;
+            return JsonResult.Ok(new { Valid = valid });
+        }
+
+        [WebMethod]
+        [ScriptMethod(ResponseFormat = ResponseFormat.Json)]
+        public object ChangeUniqueName(string uniqueName)
+        {
+            var profile = HttpContext.Current.Profile;
+            profile["UniqueName"] = uniqueName;
+            profile.Save();
+            return JsonResult.Ok(new { UniqueName = uniqueName });
+        }
+
+        // ----------------------------------------
+        // Pages
+        // ----------------------------------------
+        [WebMethod]
+[ScriptMethod(ResponseFormat = ResponseFormat.Json)]
+public object GetPages(string pageInfos)
+{
+    var pages = new List<object>();
+
+    using (var conn = new SqlConnection(ConnectionString))
+    using (var cmd = new SqlCommand("SELECT PageId, Title, OrderNo, ColumnCount, OwnerName, OwnerFullname, IsPublished FROM Pages WHERE UserId=@uid ORDER BY OrderNo", conn))
+    {
+        cmd.Parameters.AddWithValue("@uid", CurrentUserId());
+        conn.Open();
+        using (var r = cmd.ExecuteReader())
+        {
+            while (r.Read())
+            {
+                pages.Add(new {
+                    __Type = "Pageflakes.ObjectModel.PageSetting",
+                    ID = (int)r["PageId"],
+                    VersionNo = 0,
+                    Name = r["Title"].ToString(),
+                    OrderNo = (int)r["OrderNo"],
+                    SharingStatus = 0,
+                    ColumnCount = (int)r["ColumnCount"],
+                    OwnerName = r["OwnerName"].ToString(),
+                    OwnerFullname = r["OwnerFullname"].ToString(),
+                    HitCount = 0,
+                    IsPublished = (bool)r["IsPublished"],
+                    IsOwner = true,
+                    IsShared = false,
+                    Modules = new object[] { },   // pas chargé ici
+                    PageParts = new object[] { }, // idem
+                    Scripts = (string)null,
+                    Stylesheets = (string)null,
+                    CanMoveFlakes = true,
+                    CanAddFlake = true,
+                    CanEditFlake = true,
+                    CanDeleteFlake = true,
+                    CanChangeFlake = true,
+                    CanRemovePage = true,
+                    CanChangePage = true,
+                    CanInviteOthers = true,
+                    IsNewlyShared = false,
+                    SharedBy = "",
+                    HasChanged = false,
+                    ColumnSizes = "33%,33%,33%",
+                    Theme = new {
+                        __Type = "Pageflakes.ObjectModel.PageTheme2",
+                        IsCustomTheme = false,
+                        ThemeName = "Cool Blue",
+                        CanEdit = false,
+                        CanDelete = false,
+                        ThemeID = 12,
+                        VersionNo = 4,
+                        CSS = ".menu * { color:#ffffff; font:#ffffff; } .menu a { color:#ffffff; float:left; font-weight:bold; text-decoration:none; }",
+                        PreviewGraphics = "App_Themes/Purple_Unified/ThemePreview.png",
+                        Properties = new { },
+                        ThemeHandlerUrl = "/p.axd?i=12&t=&h=www.Pageflakes.com&v=4&b=AppleMAC-Safari&m=5",
+                        ThemeShortcut = "T12",
+                        PreviewHandlerUrl = "App_Themes/Purple_Unified/ThemePreview.png"
+                    }
+                });
+            }
+        }
+    }
+
+    return new { Pages = pages };
+}
+
+
+        [WebMethod]
+        [ScriptMethod(ResponseFormat = ResponseFormat.Json)]
+        [WebMethod]
+[ScriptMethod(ResponseFormat = ResponseFormat.Json)]
+public object SavePage(string pageName)
+{
+    try
+    {
+        int newId;
+        using (var conn = new SqlConnection(ConnectionString))
+        using (var cmd = new SqlCommand(
+            "INSERT INTO Pages (UserId, Title, OrderNo, ColumnCount, OwnerName, OwnerFullname, IsPublished) " +
+            "OUTPUT INSERTED.PageId VALUES (@uid,@title,1,4,@owner,@fullname,0)", conn))
+        {
+            cmd.Parameters.AddWithValue("@uid", CurrentUserId());
+            cmd.Parameters.AddWithValue("@title", pageName);
+            cmd.Parameters.AddWithValue("@owner", Membership.GetUser()?.UserName ?? "unknown");
+            cmd.Parameters.AddWithValue("@fullname", Membership.GetUser()?.UserName ?? "unknown");
+            conn.Open();
+            newId = (int)cmd.ExecuteScalar();
+        }
+
+        // Retour JSON conforme à ton exemple
+        return new {
+            __Type = "Pageflakes.ObjectModel.PageSetting",
+            ID = newId,
+            VersionNo = 1,
+            Name = pageName,
+            OrderNo = 1,
+            SharingStatus = 0,
+            ColumnCount = 4,
+            OwnerName = Membership.GetUser()?.UserName ?? "unknown",
+            OwnerFullname = Membership.GetUser()?.UserName ?? "unknown",
+            HitCount = 0,
+            IsPublished = false,
+            IsOwner = true,
+            IsShared = false,
+            Modules = (object)null,
+            PageParts = (object)null,
+            Scripts = (string)null,
+            Stylesheets = (string)null,
+            CanMoveFlakes = true,
+            CanAddFlake = true,
+            CanEditFlake = true,
+            CanDeleteFlake = true,
+            CanChangeFlake = true,
+            CanRemovePage = true,
+            CanChangePage = true,
+            CanInviteOthers = true,
+            IsNewlyShared = false,
+            SharedBy = "",
+            HasChanged = false,
+            ColumnSizes = "25%,25%,25%,25%",
+            Theme = new {
+                __Type = "Pageflakes.ObjectModel.PageTheme2",
+                IsCustomTheme = false,
+                ThemeName = "Zune",
+                CanEdit = false,
+                CanDelete = false,
+                ThemeID = 564,
+                VersionNo = 1,
+                CSS = "...", // tu peux stocker le CSS complet en base si besoin
+                PreviewGraphics = "ImageFile.ashx?eco_storageId=28764",
+                Properties = new { },
+                ThemeHandlerUrl = "/p.axd?i=564&t=&h=www.Pageflakes.com&v=1&b=AppleMAC-Safari&m=5",
+                ThemeShortcut = "T564",
+                PreviewHandlerUrl = "ImageFile.ashx?eco_storageId=28764"
+            }
+        };
+    }
+    catch (Exception ex)
+    {
+        return new { Success = false, Error = ex.Message };
+    }
+}
+
+
+[WebMethod]
+[ScriptMethod(ResponseFormat = ResponseFormat.Json)]
+public object RemovePage(string pageId, string userId)
+{
+    // Validation basique
+    if (string.IsNullOrWhiteSpace(pageId) || string.IsNullOrWhiteSpace(userId))
+        return new { Success = false, Error = "Missing pageId or userId" };
+
+    int pid, uid;
+    if (!int.TryParse(pageId, out pid) || !int.TryParse(userId, out uid))
+        return new { Success = false, Error = "Invalid pageId or userId" };
+
+    using (var conn = new SqlConnection(
+        ConfigurationManager.ConnectionStrings["PageflakesConnectionString"].ConnectionString))
+    {
+        conn.Open();
+        using (var tran = conn.BeginTransaction())
+        {
+            try
+            {
+                // 0️⃣ Vérifier propriété de la page par l'utilisateur
+                using (var cmdCheck = new SqlCommand(
+                    "SELECT COUNT(1) FROM Pages WHERE PageId=@pid AND UserId=@uid",
+                    conn, tran))
+                {
+                    cmdCheck.Parameters.AddWithValue("@pid", pid);
+                    cmdCheck.Parameters.AddWithValue("@uid", uid);
+
+                    var exists = (int)cmdCheck.ExecuteScalar();
+                    if (exists == 0)
+                    {
+                        tran.Rollback();
+                        return new { Success = false, Error = "Page not found or not owned by user" };
+                    }
+                }
+
+                // 1️⃣ Supprimer relations de modules (profiles, permissions, prefs)
+                // Adapte les noms de tables/colonnes à ton schéma réel
+                using (var cmdDeleteProfiles = new SqlCommand(
+                    @"DELETE FROM Profiles 
+                      WHERE ModuleId IN (SELECT ModuleId FROM Modules WHERE PageId=@pid AND UserId=@uid)",
+                    conn, tran))
+                {
+                    cmdDeleteProfiles.Parameters.AddWithValue("@pid", pid);
+                    cmdDeleteProfiles.Parameters.AddWithValue("@uid", uid);
+                    cmdDeleteProfiles.ExecuteNonQuery();
+                }
+
+                using (var cmdDeletePrivateProfiles = new SqlCommand(
+                    @"DELETE FROM PrivateProfiles 
+                      WHERE ModuleId IN (SELECT ModuleId FROM Modules WHERE PageId=@pid AND UserId=@uid)",
+                    conn, tran))
+                {
+                    cmdDeletePrivateProfiles.Parameters.AddWithValue("@pid", pid);
+                    cmdDeletePrivateProfiles.Parameters.AddWithValue("@uid", uid);
+                    cmdDeletePrivateProfiles.ExecuteNonQuery();
+                }
+
+                using (var cmdDeleteProtectedProfiles = new SqlCommand(
+                    @"DELETE FROM ProtectedProfiles 
+                      WHERE ModuleId IN (SELECT ModuleId FROM Modules WHERE PageId=@pid AND UserId=@uid)",
+                    conn, tran))
+                {
+                    cmdDeleteProtectedProfiles.Parameters.AddWithValue("@pid", pid);
+                    cmdDeleteProtectedProfiles.Parameters.AddWithValue("@uid", uid);
+                    cmdDeleteProtectedProfiles.ExecuteNonQuery();
+                }
+
+                using (var cmdDeletePublicProfiles = new SqlCommand(
+                    @"DELETE FROM PublicProfiles 
+                      WHERE ModuleId IN (SELECT ModuleId FROM Modules WHERE PageId=@pid AND UserId=@uid)",
+                    conn, tran))
+                {
+                    cmdDeletePublicProfiles.Parameters.AddWithValue("@pid", pid);
+                    cmdDeletePublicProfiles.Parameters.AddWithValue("@uid", uid);
+                    cmdDeletePublicProfiles.ExecuteNonQuery();
+                }
+
+                using (var cmdDeletePermissions = new SqlCommand(
+                    @"DELETE FROM Permissions 
+                      WHERE ModuleId IN (SELECT ModuleId FROM Modules WHERE PageId=@pid AND UserId=@uid)",
+                    conn, tran))
+                {
+                    cmdDeletePermissions.Parameters.AddWithValue("@pid", pid);
+                    cmdDeletePermissions.Parameters.AddWithValue("@uid", uid);
+                    cmdDeletePermissions.ExecuteNonQuery();
+                }
+
+                using (var cmdDeletePrefs = new SqlCommand(
+                    @"DELETE FROM ModulePreferences 
+                      WHERE ModuleId IN (SELECT ModuleId FROM Modules WHERE PageId=@pid AND UserId=@uid)",
+                    conn, tran))
+                {
+                    cmdDeletePrefs.Parameters.AddWithValue("@pid", pid);
+                    cmdDeletePrefs.Parameters.AddWithValue("@uid", uid);
+                    cmdDeletePrefs.ExecuteNonQuery();
+                }
+
+                // 2️⃣ Supprimer les modules (PageParts vivent avec le module et ne sont pas en table dédiée)
+                using (var cmdDeleteModules = new SqlCommand(
+                    "DELETE FROM Modules WHERE PageId=@pid AND UserId=@uid",
+                    conn, tran))
+                {
+                    cmdDeleteModules.Parameters.AddWithValue("@pid", pid);
+                    cmdDeleteModules.Parameters.AddWithValue("@uid", uid);
+                    cmdDeleteModules.ExecuteNonQuery();
+                }
+
+                // 3️⃣ Supprimer la page (ne pas toucher aux PageThemes)
+                using (var cmdDeletePage = new SqlCommand(
+                    "DELETE FROM Pages WHERE PageId=@pid AND UserId=@uid",
+                    conn, tran))
+                {
+                    cmdDeletePage.Parameters.AddWithValue("@pid", pid);
+                    cmdDeletePage.Parameters.AddWithValue("@uid", uid);
+                    int rows = cmdDeletePage.ExecuteNonQuery();
+
+                    if (rows == 0)
+                    {
+                        tran.Rollback();
+                        return new { Success = false, Error = "Page delete failed" };
+                    }
+                }
+
+                tran.Commit();
+                return new { Success = true, RemovedPageId = pid, UserId = uid };
+            }
+            catch (SqlException ex)
+            {
+                tran.Rollback();
+                return new { Success = false, Error = "Database error: " + ex.Message };
+            }
+            catch (Exception ex)
+            {
+                tran.Rollback();
+                return new { Success = false, Error = "Error: " + ex.Message };
+            }
+        }
+    }
+}
+//Remove Page2 Renvoie auto de la liste des pages
+[WebMethod]
+[ScriptMethod(ResponseFormat = ResponseFormat.Json)]
+public object RemovePage(string pageId, string userId)
+{
+    if (string.IsNullOrWhiteSpace(pageId) || string.IsNullOrWhiteSpace(userId))
+        return new { Success = false, Error = "Missing pageId or userId" };
+
+    int pid, uid;
+    if (!int.TryParse(pageId, out pid) || !int.TryParse(userId, out uid))
+        return new { Success = false, Error = "Invalid pageId or userId" };
+
+    using (var conn = new SqlConnection(
+        ConfigurationManager.ConnectionStrings["PageflakesConnectionString"].ConnectionString))
+    {
+        conn.Open();
+        using (var tran = conn.BeginTransaction())
+        {
+            try
+            {
+                // Vérifier que la page appartient bien à l’utilisateur
+                using (var cmdCheck = new SqlCommand(
+                    "SELECT COUNT(1) FROM Pages WHERE PageId=@pid AND UserId=@uid",
+                    conn, tran))
+                {
+                    cmdCheck.Parameters.AddWithValue("@pid", pid);
+                    cmdCheck.Parameters.AddWithValue("@uid", uid);
+                    var exists = (int)cmdCheck.ExecuteScalar();
+                    if (exists == 0)
+                    {
+                        tran.Rollback();
+                        return new { Success = false, Error = "Page not found or not owned by user" };
+                    }
+                }
+
+                // Supprimer relations des modules (profiles, permissions, prefs)
+                using (var cmdDeleteProfiles = new SqlCommand(
+                    @"DELETE FROM Profiles 
+                      WHERE ModuleId IN (SELECT ModuleId FROM Modules WHERE PageId=@pid AND UserId=@uid)",
+                    conn, tran))
+                {
+                    cmdDeleteProfiles.Parameters.AddWithValue("@pid", pid);
+                    cmdDeleteProfiles.Parameters.AddWithValue("@uid", uid);
+                    cmdDeleteProfiles.ExecuteNonQuery();
+                }
+
+                using (var cmdDeletePermissions = new SqlCommand(
+                    @"DELETE FROM Permissions 
+                      WHERE ModuleId IN (SELECT ModuleId FROM Modules WHERE PageId=@pid AND UserId=@uid)",
+                    conn, tran))
+                {
+                    cmdDeletePermissions.Parameters.AddWithValue("@pid", pid);
+                    cmdDeletePermissions.Parameters.AddWithValue("@uid", uid);
+                    cmdDeletePermissions.ExecuteNonQuery();
+                }
+
+                using (var cmdDeletePrefs = new SqlCommand(
+                    @"DELETE FROM ModulePreferences 
+                      WHERE ModuleId IN (SELECT ModuleId FROM Modules WHERE PageId=@pid AND UserId=@uid)",
+                    conn, tran))
+                {
+                    cmdDeletePrefs.Parameters.AddWithValue("@pid", pid);
+                    cmdDeletePrefs.Parameters.AddWithValue("@uid", uid);
+                    cmdDeletePrefs.ExecuteNonQuery();
+                }
+
+                // Supprimer les modules
+                using (var cmdDeleteModules = new SqlCommand(
+                    "DELETE FROM Modules WHERE PageId=@pid AND UserId=@uid",
+                    conn, tran))
+                {
+                    cmdDeleteModules.Parameters.AddWithValue("@pid", pid);
+                    cmdDeleteModules.Parameters.AddWithValue("@uid", uid);
+                    cmdDeleteModules.ExecuteNonQuery();
+                }
+
+                // Supprimer la page
+                using (var cmdDeletePage = new SqlCommand(
+                    "DELETE FROM Pages WHERE PageId=@pid AND UserId=@uid",
+                    conn, tran))
+                {
+                    cmdDeletePage.Parameters.AddWithValue("@pid", pid);
+                    cmdDeletePage.Parameters.AddWithValue("@uid", uid);
+                    int rows = cmdDeletePage.ExecuteNonQuery();
+
+                    if (rows == 0)
+                    {
+                        tran.Rollback();
+                        return new { Success = false, Error = "Page delete failed" };
+                    }
+                }
+
+                // Commit
+                tran.Commit();
+
+                // Retour enrichi : liste mise à jour des pages
+                var updatedPages = new List<object>();
+                using (var cmdGetPages = new SqlCommand(
+                    "SELECT PageId, Name, OrderNo FROM Pages WHERE UserId=@uid ORDER BY OrderNo",
+                    conn))
+                {
+                    cmdGetPages.Parameters.AddWithValue("@uid", uid);
+                    using (var reader = cmdGetPages.ExecuteReader())
+                    {
+                        while (reader.Read())
+                        {
+                            updatedPages.Add(new {
+                                PageId = reader["PageId"],
+                                Name = reader["Name"],
+                                OrderNo = reader["OrderNo"]
+                            });
+                        }
+                    }
+                }
+
+                return new {
+                    Success = true,
+                    RemovedPageId = pid,
+                    UserId = uid,
+                    Pages = updatedPages
+                };
+            }
+            catch (Exception ex)
+            {
+                tran.Rollback();
+                return new { Success = false, Error = "Error: " + ex.Message };
+            }
+        }
+    }
+}
+
+        [WebMethod]
+        [ScriptMethod(ResponseFormat = ResponseFormat.Json)]
+        public object SavePageOrder(string pageOrders)
+        {
+            // pageOrders format: "12:1;15:2;18:3" => PageId:Order
+            try
+            {
+                using (var conn = new SqlConnection(ConnectionString))
+                {
+                    conn.Open();
+                    foreach (var pair in (pageOrders ?? "").Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        var kv = pair.Split(':');
+                        if (kv.Length != 2) continue;
+                        using (var cmd = new SqlCommand("UPDATE Pages SET [Order]=@ord WHERE PageId=@pid AND UserId=@uid", conn))
+                        {
+                            cmd.Parameters.AddWithValue("@ord", int.Parse(kv[1]));
+                            cmd.Parameters.AddWithValue("@pid", int.Parse(kv[0]));
+                            cmd.Parameters.AddWithValue("@uid", CurrentUserId());
+                            cmd.ExecuteNonQuery();
+                        }
+                    }
+                }
+                return JsonResult.Ok(new { Saved = true });
+            }
+            catch (Exception ex) { return JsonResult.Fail(ex.Message); }
+        }
+
+        [WebMethod]
+        [ScriptMethod(ResponseFormat = ResponseFormat.Json)]
+        public object SetCurrentPage(string pageId)
+        {
+            var profile = HttpContext.Current.Profile;
+            profile["CurrentPageId"] = pageId;
+            profile.Save();
+            return JsonResult.Ok(new { CurrentPageId = pageId });
+        }
+
+        [WebMethod]
+[ScriptMethod(ResponseFormat = ResponseFormat.Json)]
+public object GetPageContent(string userGuid, string pageId, string siteVersion)
+{
+    // Récupération des infos de la page
+    object pageSetting;
+    using (var conn = new SqlConnection(ConnectionString))
+    using (var cmd = new SqlCommand("SELECT PageId, Title, OrderNo, ColumnCount, OwnerName, OwnerFullname, IsPublished FROM Pages WHERE PageId=@pid", conn))
+    {
+        cmd.Parameters.AddWithValue("@pid", int.Parse(pageId));
+        conn.Open();
+        using (var r = cmd.ExecuteReader())
+        {
+            if (!r.Read()) return JsonResult.Fail("Page not found");
+
+            pageSetting = new {
+                __Type = "Pageflakes.ObjectModel.PageSetting",
+                ID = (int)r["PageId"],
+                VersionNo = 0,
+                Name = r["Title"].ToString(),
+                OrderNo = (int)r["OrderNo"],
+                SharingStatus = 0,
+                ColumnCount = (int)r["ColumnCount"],
+                OwnerName = r["OwnerName"].ToString(),
+                OwnerFullname = r["OwnerFullname"].ToString(),
+                HitCount = 0,
+                IsPublished = (bool)r["IsPublished"],
+                IsOwner = true,
+                IsShared = false,
+                Modules = GetModules(pageId),   // intégration dynamique
+                PageParts = BuildPageParts(pageId), // intégration dynamique
+                Scripts = (string)null,
+                Stylesheets = (string)null,
+                CanMoveFlakes = true,
+                CanAddFlake = true,
+                CanEditFlake = true,
+                CanDeleteFlake = true,
+                CanChangeFlake = true,
+                CanRemovePage = true,
+                CanChangePage = true,
+                CanInviteOthers = true,
+                IsNewlyShared = false,
+                SharedBy = "",
+                HasChanged = false,
+                ColumnSizes = "33%,33%,33%",
+                Theme = new {
+                    __Type = "Pageflakes.ObjectModel.PageTheme2",
+                    IsCustomTheme = false,
+                    ThemeName = "Cool Blue",
+                    CanEdit = false,
+                    CanDelete = false,
+                    ThemeID = 12,
+                    VersionNo = 4,
+                    CSS = ".menu * { color:#ffffff; font:#ffffff; } .menu a { color:#ffffff; float:left; font-weight:bold; text-decoration:none; }",
+                    PreviewGraphics = "App_Themes/Purple_Unified/ThemePreview.png",
+                    Properties = new { },
+                    ThemeHandlerUrl = "/p.axd?i=12&t=&h=www.Pageflakes.com&v=4&b=AppleMAC-Safari&m=5",
+                    ThemeShortcut = "T12",
+                    PreviewHandlerUrl = "App_Themes/Purple_Unified/ThemePreview.png"
+                }
+            };
+        }
+    }
+
+    return pageSetting;
+}
+
+        // ----------------------------------------
+        // Modules (flakes)
+        // ----------------------------------------
+        [WebMethod]
+        [ScriptMethod(ResponseFormat = ResponseFormat.Json)]
+        public object GetModules(string pageId)
+        {
+            var modules = new List<object>();
+            using (var conn = new SqlConnection(ConnectionString))
+            using (var cmd = new SqlCommand("SELECT ModuleId, Title, Url, Row, Col, [Order] FROM Modules WHERE PageId=@pid ORDER BY [Order]", conn))
+            {
+                cmd.Parameters.AddWithValue("@pid", pageId);
+                conn.Open();
+                using (var r = cmd.ExecuteReader())
+                {
+                    while (r.Read())
+                    {
+                        modules.Add(new
+                        {
+                            __Type = "Pageflakes.ObjectModel.Module, Pageflakes.ObjectModel",
+                            id = "m" + ((int)r["ModuleId"]),
+                            row = (int)r["Row"],
+                            col = (int)r["Col"],
+                            title = r["Title"].ToString(),
+                            url = r["Url"].ToString(),
+                            internalID = (int)r["ModuleId"],
+                            pageID = int.Parse(pageId),
+                            expanded = true,
+                            permission = new
+                            {
+                                __Type = "Pageflakes.ObjectModel.Permission, Pageflakes.ObjectModel",
+                                CanDrag = true,
+                                CanEdit = true,
+                                CanCollapse = true,
+                                CanClose = true
+                            },
+                            profiles = new { },
+                            PrivateProfiles = new { },
+                            ProtectedProfiles = new { },
+                            PublicProfiles = new { }
+                        });
+                    }
+                }
+            }
+
+            var pageParts = new[]
+            {
+                new
+                {
+                    __Type = "Pageflakes.ObjectModel.PageParts, Pageflakes.ObjectModel",
+                    scripts = new[]
+                    {
+                        new
+                        {
+                            __Type = "Pageflakes.ObjectModel.ScriptTag, Pageflakes.ObjectModel",
+                            id = "CommonFlakesJS_TopFlakes",
+                            src = "./f.axd?s=CommonFlakesJS_TopFlakes&t=j&v=217",
+                            content = (string)null
+                        }
+                    },
+                    styles = new[]
+                    {
+                        new
+                        {
+                            __Type = "Pageflakes.ObjectModel.Stytag, Pageflakes.ObjectModel",
+                            id = "CommonFlakeCSS",
+                            href = "/f.axd?s=commonFlakeCSS&t=c&v=217",
+                            content = (string)null
+                        }
+                    },
+                    body = "",
+                    id = "pageparts-" + pageId,
+                    title = "Page parts",
+                    url = "",
+                    icon = "images/pficon.gif",
+                    importUrl = (string)null,
+                    exportUrl = (string)null,
+                    xslUrl = (string)null,
+                    Permission = new
+                    {
+                        __Type = "Pageflakes.ObjectModel.Permission, Pageflakes.ObjectModel",
+                        CanDrag = true,
+                        CanEdit = true,
+                        CanCollapse = true,
+                        CanClose = true
+                    },
+                    texts = new { }
+                }
+            };
+
+            return new { Modules = modules, PageParts = pageParts };
+        }
+
+        [WebMethod]
+        [ScriptMethod(ResponseFormat = ResponseFormat.Json)]
+        public object GetModule(string instanceId)
+        {
+            // instanceId format "m<ModuleId>"
+            if (string.IsNullOrWhiteSpace(instanceId) || instanceId[0] != 'm')
+                return JsonResult.Fail("InvalidInstanceId");
+
+            int moduleId = int.Parse(instanceId.Substring(1));
+            using (var conn = new SqlConnection(ConnectionString))
+            using (var cmd = new SqlCommand("SELECT PageId, Title, Url, Row, Col, [Order] FROM Modules WHERE ModuleId=@mid", conn))
+            {
+                cmd.Parameters.AddWithValue("@mid", moduleId);
+                conn.Open();
+                using (var r = cmd.ExecuteReader())
+                {
+                    if (!r.Read()) return JsonResult.Fail("NotFound");
+
+                    var mod = new
+                    {
+                        __Type = "Pageflakes.ObjectModel.Module, Pageflakes.ObjectModel",
+                        id = instanceId,
+                        row = (int)r["Row"],
+                        col = (int)r["Col"],
+                        title = r["Title"].ToString(),
+                        url = r["Url"].ToString(),
+                        internalID = moduleId,
+                        pageID = (int)r["PageId"],
+                        expanded = true,
+                        permission = new
+                        {
+                            __Type = "Pageflakes.ObjectModel.Permission, Pageflakes.ObjectModel",
+                            CanDrag = true,
+                            CanEdit = true,
+                            CanCollapse = true,
+                            CanClose = true
+                        },
+                        profiles = new { },
+                        PrivateProfiles = new { },
+                        ProtectedProfiles = new { },
+                        PublicProfiles = new { }
+                    };
+
+                    var pageParts = new[]
+                    {
+                        new
+                        {
+                            __Type = "Pageflakes.ObjectModel.PageParts, Pageflakes.ObjectModel",
+                            scripts = new object[] { },
+                            styles = new object[] { },
+                            body = "",
+                            id = "pageparts-" + r["PageId"],
+                            title = "Page parts",
+                            url = "",
+                            icon = "images/pficon.gif",
+                            importUrl = (string)null,
+                            exportUrl = (string)null,
+                            xslUrl = (string)null,
+                            Permission = new
+                            {
+                                __Type = "Pageflakes.ObjectModel.Permission, Pageflakes.ObjectModel",
+                                CanDrag = true,
+                                CanEdit = true,
+                                CanCollapse = true,
+                                CanClose = true
+                            },
+                            texts = new { }
+                        }
+                    };
+
+                    return new { Modules = new[] { mod }, PageParts = pageParts };
+                }
+            }
+        }
+
+        [WebMethod]
+[ScriptMethod(ResponseFormat = ResponseFormat.Json)]
+public object CreateNewModule(string title, string url, string pageID, string row, string col)
+{
+    try
+    {
+        int newId;
+        using (var conn = new SqlConnection(ConnectionString))
+        using (var cmd = new SqlCommand(
+            "INSERT INTO Modules (PageId, Title, Url, Row, Col, [Order]) " +
+            "OUTPUT INSERTED.ModuleId VALUES (@pid,@t,@u,@r,@c,(SELECT ISNULL(MAX([Order]),0)+1 FROM Modules WHERE PageId=@pid))",
+            conn))
+        {
+            cmd.Parameters.AddWithValue("@pid", int.Parse(pageID));
+            cmd.Parameters.AddWithValue("@t", title);
+            cmd.Parameters.AddWithValue("@u", url);
+            cmd.Parameters.AddWithValue("@r", int.Parse(row));
+            cmd.Parameters.AddWithValue("@c", int.Parse(col));
+            conn.Open();
+            newId = (int)cmd.ExecuteScalar();
+        }
+
+        // Retour JSON conforme à ton exemple
+        return new {
+            __Type = "Pageflakes.ObjectModel.Module2",
+            Parts = new {
+                __Type = "Pageflakes.ObjectModel.PageParts",
+                scripts = new object[] {
+                    new { id = "CommonFlakeJS_Productivity", src = "/f.axd?s=CommonFlakeJS_Productivity&t=j&v=217", content = (string)null },
+                    new { id = "m" + newId + "Instance", src = (string)null, content = $"\n$m{newId}=function(){{return new CalendarEventFlake('m{newId}');}}" }
+                },
+                styles = new object[] {
+                    new { id = "CommonFlakeCSS", href = "/f.axd?s=CommonFlakeCSS&t=c&v=217", content = (string)null }
+                },
+                body = "",
+                id = "m" + newId,
+                title = title,
+                url = url,
+                icon = "images/pficon.gif",
+                importUrl = "http://localhost/flakes/amit/CalendarEvent/CalendarEventService.asmx/Import",
+                exportUrl = "http://localhost/flakes/amit/CalendarEvent/CalendarEventService.asmx/Export",
+                xslUrl = "http://localhost/flakes/amit/CalendarEvent/CalendarEvent.xsl",
+                Permission = new { CanDrag = true, CanEdit = true, CanCollapse = true, CanClose = true },
+                texts = new { }
+            },
+            id = "m" + newId,
+            row = int.Parse(row),
+            col = int.Parse(col),
+            title = title,
+            url = "__CALENDAR__", // ou url réel
+            internalID = newId,
+            pageID = int.Parse(pageID),
+            expanded = true,
+            Permission = new { CanDrag = true, CanEdit = true, CanCollapse = true, CanClose = true },
+            Profiles = new { },
+            PrivateProfiles = new { },
+            ProtectedProfiles = new { },
+            PublicProfiles = new { }
+        };
+    }
+    catch (Exception ex)
+    {
+        return new { Success = false, Error = ex.Message };
+    }
+}
+
+
+        [WebMethod]
+        [ScriptMethod(ResponseFormat = ResponseFormat.Json)]
+        public object SaveModule(string pageId, string moduleProperties)
+        {
+            // moduleProperties could be JSON; for demo, we treat it as Title|Url
+            var parts = (moduleProperties ?? "").Split('|');
+            string title = parts.Length > 0 ? parts[0] : "Module";
+            string url = parts.Length > 1 ? parts[1] : "";
+
+            try
+            {
+                int newId;
+                using (var conn = new SqlConnection(ConnectionString))
+                using (var cmd = new SqlCommand(
+                    "INSERT INTO Modules (PageId, Title, Url, Row, Col, [Order]) OUTPUT INSERTED.ModuleId VALUES (@pid,@t,@u,0,0,(SELECT ISNULL(MAX([Order]),0)+1 FROM Modules WHERE PageId=@pid))",
+                    conn))
+                {
+                    cmd.Parameters.AddWithValue("@pid", int.Parse(pageId));
+                    cmd.Parameters.AddWithValue("@t", title);
+                    cmd.Parameters.AddWithValue("@u", url);
+                    conn.Open();
+                    newId = (int)cmd.ExecuteScalar();
+                }
+                return JsonResult.Ok(new { ModuleId = newId, InstanceId = "m" + newId });
+            }
+            catch (Exception ex) { return JsonResult.Fail(ex.Message); }
+        }
+
+        [WebMethod]
+        [ScriptMethod(ResponseFormat = ResponseFormat.Json)]
+        public object RemoveModule(string id)
+        {
+            if (string.IsNullOrWhiteSpace(id) || id[0] != 'm') return JsonResult.Fail("InvalidInstanceId");
+            int moduleId = int.Parse(id.Substring(1));
+            try
+            {
+                int rows;
+                using (var conn = new SqlConnection(ConnectionString))
+                using (var cmd = new SqlCommand("DELETE FROM Modules WHERE ModuleId=@mid", conn))
+                {
+                    cmd.Parameters.AddWithValue("@mid", moduleId);
+                    conn.Open();
+                    rows = cmd.ExecuteNonQuery();
+                }
+                return JsonResult.Ok(new { Removed = rows > 0 });
+            }
+            catch (Exception ex) { return JsonResult.Fail(ex.Message); }
+        }
+
+        [WebMethod]
+        [ScriptMethod(ResponseFormat = ResponseFormat.Json)]
+        public object MoveModuleToPage(string moduleId, string fromPageId, string toPageId)
+        {
+            try
+            {
+                using (var conn = new SqlConnection(ConnectionString))
+                using (var cmd = new SqlCommand("UPDATE Modules SET PageId=@to, [Order]=(SELECT ISNULL(MAX([Order]),0)+1 FROM Modules WHERE PageId=@to) WHERE ModuleId=@mid AND PageId=@from", conn))
+                {
+                    cmd.Parameters.AddWithValue("@to", int.Parse(toPageId));
+                    cmd.Parameters.AddWithValue("@mid", int.Parse(moduleId));
+                    cmd.Parameters.AddWithValue("@from", int.Parse(fromPageId));
+                    conn.Open();
+                    int rows = cmd.ExecuteNonQuery();
+                    return JsonResult.Ok(new { Moved = rows > 0, ToPageId = toPageId });
+                }
+            }
+            catch (Exception ex) { return JsonResult.Fail(ex.Message); }
+        }
+
+        [WebMethod]
+        [ScriptMethod(ResponseFormat = ResponseFormat.Json)]
+        public object SaveLayout(string pageProperties, string modules)
+        {
+            // modules string: "m12:row=0,col=1,order=3;m15:row=1,col=0,order=1"
+            try
+            {
+                using (var conn = new SqlConnection(ConnectionString))
+                {
+                    conn.Open();
+                    foreach (var item in (modules ?? "").Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        var parts = item.Split(':');
+                        if (parts.Length != 2) continue;
+                        int modId = int.Parse(parts[0].Substring(1));
+                        int row = 0, col = 0, order = 0;
+                        foreach (var kvp in parts[2 - 1].Split(','))
+                        {
+                            var kv = kvp.Split('=');
+                            if (kv.Length != 2) continue;
+                            if (kv[0] == "row") row = int.Parse(kv[1]);
+                            else if (kv[0] == "col") col = int.Parse(kv[1]);
+                            else if (kv[0] == "order") order = int.Parse(kv[1]);
+                        }
+                        using (var cmd = new SqlCommand("UPDATE Modules SET Row=@r, Col=@c, [Order]=@o WHERE ModuleId=@mid", conn))
+                        {
+                            cmd.Parameters.AddWithValue("@r", row);
+                            cmd.Parameters.AddWithValue("@c", col);
+                            cmd.Parameters.AddWithValue("@o", order);
+                            cmd.Parameters.AddWithValue("@mid", modId);
+                            cmd.ExecuteNonQuery();
+                        }
+                    }
+                }
+                return JsonResult.Ok(new { Saved = true });
+            }
+            catch (Exception ex) { return JsonResult.Fail(ex.Message); }
+        }
+
+        // ----------------------------------------
+        // Partage & publication
+        // ----------------------------------------
+        [WebMethod]
+        [ScriptMethod(ResponseFormat = ResponseFormat.Json)]
+        public object SharePage(string pageId, string emailAddresses, bool allowEdit)
+        {
+            try
+            {
+                using (var conn = new SqlConnection(ConnectionString))
+                using (var cmd = new SqlCommand("INSERT INTO SharedPages (PageId, Email, AllowEdit, Status, CreatedOn) VALUES (@pid,@email,@edit,'Pending',GETDATE())", conn))
+                {
+                    cmd.Parameters.AddWithValue("@pid", int.Parse(pageId));
+                    cmd.Parameters.AddWithValue("@email", emailAddresses);
+                    cmd.Parameters.AddWithValue("@edit", allowEdit);
+                    conn.Open();
+                    int rows = cmd.ExecuteNonQuery();
+                    return JsonResult.Ok(new { Shared = rows > 0 });
+                }
+            }
+            catch (Exception ex) { return JsonResult.Fail(ex.Message); }
+        }
+
+        [WebMethod]
+        [ScriptMethod(ResponseFormat = ResponseFormat.Json)]
+        public object UnsharePage(string pageId, string email)
+        {
+            try
+            {
+                using (var conn = new SqlConnection(ConnectionString))
+                using (var cmd = new SqlCommand("DELETE FROM SharedPages WHERE PageId=@pid AND Email=@email", conn))
+                {
+                    cmd.Parameters.AddWithValue("@pid", int.Parse(pageId));
+                    cmd.Parameters.AddWithValue("@email", email);
+                    conn.Open();
+                    int rows = cmd.ExecuteNonQuery();
+                    return JsonResult.Ok(new { Unshared = rows > 0 });
+                }
+            }
+            catch (Exception ex) { return JsonResult.Fail(ex.Message); }
+        }
+
+        [WebMethod]
+        [ScriptMethod(ResponseFormat = ResponseFormat.Json)]
+        public object PublishPage(string pageId, string title, string description, string tags, string emailAddresses, bool allowEdit, bool publishInCommunity)
+        {
+            try
+            {
+                using (var conn = new SqlConnection(ConnectionString))
+                using (var cmd = new SqlCommand(
+                    "INSERT INTO PublishedPages (PageId, Title, Description, Tags, PublishInCommunity, CreatedOn) VALUES (@pid,@t,@d,@tags,@pub,GETDATE())",
+                    conn))
+                {
+                    cmd.Parameters.AddWithValue("@pid", int.Parse(pageId));
+                    cmd.Parameters.AddWithValue("@t", title);
+                    cmd.Parameters.AddWithValue("@d", description);
+                    cmd.Parameters.AddWithValue("@tags", tags);
+                    cmd.Parameters.AddWithValue("@pub", publishInCommunity);
+                    conn.Open();
+                    int rows = cmd.ExecuteNonQuery();
+                    return JsonResult.Ok(new { Published = rows > 0 });
+                }
+            }
+            catch (Exception ex) { return JsonResult.Fail(ex.Message); }
+        }
+
+        [WebMethod]
+        [ScriptMethod(ResponseFormat = ResponseFormat.Json)]
+        public object UnpublishPage(string pageId)
+        {
+            try
+            {
+                using (var conn = new SqlConnection(ConnectionString))
+                using (var cmd = new SqlCommand("DELETE FROM PublishedPages WHERE PageId=@pid", conn))
+                {
+                    cmd.Parameters.AddWithValue("@pid", int.Parse(pageId));
+                    conn.Open();
+                    int rows = cmd.ExecuteNonQuery();
+                    return JsonResult.Ok(new { Unpublished = rows > 0 });
+                }
+            }
+            catch (Exception ex) { return JsonResult.Fail(ex.Message); }
+        }
+
+        [WebMethod]
+        [ScriptMethod(ResponseFormat = ResponseFormat.Json)]
+        public object GetPageUrl(string pageId)
+        {
+            // Basic URL scheme; adapt to your routing
+            string slug = "page-" + pageId;
+            return JsonResult.Ok(new { Url = "/public/" + slug });
+        }
+
+        [WebMethod]
+        [ScriptMethod(ResponseFormat = ResponseFormat.Json)]
+        public object GetPublishedPage(string pageId)
+        {
+            using (var conn = new SqlConnection(ConnectionString))
+            using (var cmd = new SqlCommand("SELECT Title, Description, Tags, PublishInCommunity FROM PublishedPages WHERE PageId=@pid", conn))
+            {
+                cmd.Parameters.AddWithValue("@pid", int.Parse(pageId));
+                conn.Open();
+                using (var r = cmd.ExecuteReader())
+                {
+                    if (!r.Read()) return JsonResult.Fail("NotFound");
+                    return JsonResult.Ok(new
+                    {
+                        Title = r["Title"].ToString(),
+                        Description = r["Description"].ToString(),
+                        Tags = r["Tags"].ToString(),
+                        PublishInCommunity = (bool)r["PublishInCommunity"]
+                    });
+                }
+            }
+        }
+
+        // ----------------------------------------
+        // Bookmarks
+        // ----------------------------------------
+        [WebMethod]
+        [ScriptMethod(ResponseFormat = ResponseFormat.Json)]
+        public object AddBookmark(string title, string url)
+        {
+            try
+            {
+                int id;
+                using (var conn = new SqlConnection(ConnectionString))
+                using (var cmd = new SqlCommand("INSERT INTO Bookmarks (UserId, Title, Url, DateAdded) OUTPUT INSERTED.BookmarkId VALUES (@uid,@t,@u,GETDATE())", conn))
+                {
+                    cmd.Parameters.AddWithValue("@uid", CurrentUserId());
+                    cmd.Parameters.AddWithValue("@t", title);
+                    cmd.Parameters.AddWithValue("@u", url);
+                    conn.Open();
+                    id = (int)cmd.ExecuteScalar();
+                }
+                return JsonResult.Ok(new { BookmarkId = id });
+            }
+            catch (Exception ex) { return JsonResult.Fail(ex.Message); }
+        }
+
+        [WebMethod]
+        [ScriptMethod(ResponseFormat = ResponseFormat.Json)]
+        public object DeleteBookmark(string bookmarkId)
+        {
+            try
+            {
+                int rows;
+                using (var conn = new SqlConnection(ConnectionString))
+                using (var cmd = new SqlCommand("DELETE FROM Bookmarks WHERE BookmarkId=@bid AND UserId=@uid", conn))
+                {
+                    cmd.Parameters.AddWithValue("@bid", int.Parse(bookmarkId));
+                    cmd.Parameters.AddWithValue("@uid", CurrentUserId());
+                    conn.Open();
+                    rows = cmd.ExecuteNonQuery();
+                }
+                return JsonResult.Ok(new { Deleted = rows > 0 });
+            }
+            catch (Exception ex) { return JsonResult.Fail(ex.Message); }
+        }
+
+        [WebMethod]
+        [ScriptMethod(ResponseFormat = ResponseFormat.Json)]
+        public object DeleteAllBookmark()
+        {
+            try
+            {
+                using (var conn = new SqlConnection(ConnectionString))
+                using (var cmd = new SqlCommand("DELETE FROM Bookmarks WHERE UserId=@uid", conn))
+                {
+                    cmd.Parameters.AddWithValue("@uid", CurrentUserId());
+                    conn.Open();
+                    int rows = cmd.ExecuteNonQuery();
+                    return JsonResult.Ok(new { DeletedCount = rows });
+                }
+            }
+            catch (Exception ex) { return JsonResult.Fail(ex.Message); }
+        }
+
+        [WebMethod]
+        [ScriptMethod(ResponseFormat = ResponseFormat.Json)]
+        public object GetAllBookmarksHtml()
+        {
+            var bookmarks = new List<object>();
+            using (var conn = new SqlConnection(ConnectionString))
+            using (var cmd = new SqlCommand("SELECT BookmarkId, Title, Url FROM Bookmarks WHERE UserId=@uid ORDER BY DateAdded DESC", conn))
+            {
+                cmd.Parameters.AddWithValue("@uid", CurrentUserId());
+                conn.Open();
+                using (var r = cmd.ExecuteReader())
+                {
+                    while (r.Read())
+                    {
+                        bookmarks.Add(new
+                        {
+                            Id = (int)r["BookmarkId"],
+                            Title = r["Title"].ToString(),
+                            Url = r["Url"].ToString()
+                        });
+                    }
+                }
+            }
+            return JsonResult.Ok(new { Bookmarks = bookmarks });
+        }
+
+        // ----------------------------------------
+        // Emails & feedback
+        // ----------------------------------------
+        [WebMethod]
+        [ScriptMethod(ResponseFormat = ResponseFormat.Json)]
+        public object SendFeedback(string feedback)
+        {
+            try
+            {
+                using (var conn = new SqlConnection(ConnectionString))
+                using (var cmd = new SqlCommand("INSERT INTO Feedback (UserId, Message, DateSent) VALUES (@uid,@msg,GETDATE())", conn))
+                {
+                    cmd.Parameters.AddWithValue("@uid", CurrentUserId());
+                    cmd.Parameters.AddWithValue("@msg", feedback);
+                    conn.Open();
+                    int rows = cmd.ExecuteNonQuery();
+                    return JsonResult.Ok(new { Saved = rows > 0 });
+                }
+            }
+            catch (Exception ex) { return JsonResult.Fail(ex.Message); }
+        }
+
+        [WebMethod]
+        [ScriptMethod(ResponseFormat = ResponseFormat.Json)]
+        public object SendEmail(string fromName, string toName, string subject, string emailTemplateName, string mailFormat, string templateParameters)
+        {
+            try
+            {
+                string body = templateParameters ?? "";
+                var mail = new System.Net.Mail.MailMessage(fromName, toName, subject, body);
+                mail.IsBodyHtml = string.Equals(mailFormat, "html", StringComparison.OrdinalIgnoreCase);
+                var smtp = new System.Net.Mail.SmtpClient("localhost");
+                smtp.Send(mail);
+                return JsonResult.Ok(new { Sent = true });
+            }
+            catch (Exception ex) { return JsonResult.Fail(ex.Message); }
+        }
+
+        [WebMethod]
+        [ScriptMethod(ResponseFormat = ResponseFormat.Json)]
+        public object SendEmails(string fromName, string toNames, string subject, string emailTemplateName, string mailFormat, string templateParameters)
+        {
+            try
+            {
+                var recipients = (toNames ?? "").Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries);
+                string body = templateParameters ?? "";
+                var smtp = new System.Net.Mail.SmtpClient("localhost");
+                foreach (var to in recipients)
+                {
+                    var mail = new System.Net.Mail.MailMessage(fromName, to.Trim(), subject, body);
+                    mail.IsBodyHtml = string.Equals(mailFormat, "html", StringComparison.OrdinalIgnoreCase);
+                    smtp.Send(mail);
+                }
+                return JsonResult.Ok(new { SentCount = recipients.Length });
+            }
+            catch (Exception ex) { return JsonResult.Fail(ex.Message); }
+        }
+
+        [WebMethod]
+        [ScriptMethod(ResponseFormat = ResponseFormat.Json)]
+        public object SendEmail2(string fromName, string toName, string ccName, string subject, string emailTemplateName, string mailFormat, string templateParameters)
+        {
+            try
+            {
+                string body = templateParameters ?? "";
+                var mail = new System.Net.Mail.MailMessage(fromName, toName, subject, body);
+                if (!string.IsNullOrWhiteSpace(ccName)) mail.CC.Add(ccName);
+                mail.IsBodyHtml = string.Equals(mailFormat, "html", StringComparison.OrdinalIgnoreCase);
+                var smtp = new System.Net.Mail.SmtpClient("localhost");
+                smtp.Send(mail);
+                return JsonResult.Ok(new { Sent = true });
+            }
+            catch (Exception ex) { return JsonResult.Fail(ex.Message); }
+        }
+
+        // ----------------------------------------
+        // Divers / placeholders JSON (extensibles)
+        // ----------------------------------------
+        [WebMethod]
+        [ScriptMethod(ResponseFormat = ResponseFormat.Json)] 
+        public object GetWWHtml() 
+        {
+            try
+            {
+                string ww = GetsiteContents("GetGeneralSiteContentByName", "@name", "ww");
+                return new { Html =ww};
+            }
+            catch(Exception ex)
+            {
+            return new{ Success = false, Error = ex.Message};
+            }
+        }
+
+        [WebMethod] [ScriptMethod(ResponseFormat = ResponseFormat.Json)] public object TestETag(string param) => JsonResult.Ok(new { ETag = "etag-" + param });
+        [WebMethod] [ScriptMethod(ResponseFormat = ResponseFormat.Json)] public object RebuildPage(string pageId, string interests, string location) => JsonResult.Ok(new { Rebuilt = true });
+        [WebMethod] [ScriptMethod(ResponseFormat = ResponseFormat.Json)] public object UpdateInProductMessageSettings(string inProductMessageType) => JsonResult.Ok(new { Updated = true });
+        [WebMethod] [ScriptMethod(ResponseFormat = ResponseFormat.Json)] public object DeleteProfilePhoto() => JsonResult.Ok(new { Deleted = true });
+        [WebMethod] [ScriptMethod(ResponseFormat = ResponseFormat.Json)] public object GetPublicUrlInfo() => JsonResult.Ok(new { Url = "/public/example" });
+        [WebMethod] [ScriptMethod(ResponseFormat = ResponseFormat.Json)] public object GetPublicProfile() => JsonResult.Ok(new { Profile = new { } });
+        [WebMethod] [ScriptMethod(ResponseFormat = ResponseFormat.Json)] public object SavePublicProfile(string profileData) => JsonResult.Ok(new { Saved = true });
+        [WebMethod] [ScriptMethod(ResponseFormat = ResponseFormat.Json)] public object SetupPage(string setupInfo) => JsonResult.Ok(new { Setup = true });
+        [WebMethod] [ScriptMethod(ResponseFormat = ResponseFormat.Json)] public object GetPageflake(string source, string pageID, string userUniqueName, string themeName) => JsonResult.Ok(new { Ok = true });
+        [WebMethod] [ScriptMethod(ResponseFormat = ResponseFormat.Json)] public object GetPassword(string email) => JsonResult.Ok(new { Password = Membership.GetUser(email)?.GetPassword() });
+        [WebMethod] [ScriptMethod(ResponseFormat = ResponseFormat.Json)] public object GetPageModules(string pageId) => GetModules(pageId);
+        [WebMethod] [ScriptMethod(ResponseFormat = ResponseFormat.Json)] public object GetPageVersionNo(string pageId) => JsonResult.Ok(new { Version = 1 });
+        [WebMethod] [ScriptMethod(ResponseFormat = ResponseFormat.Json)] public object GetPagesBySomething(string pageInfos) => GetPages(pageInfos);
+        [WebMethod] [ScriptMethod(ResponseFormat = ResponseFormat.Json)] public object GetPage(string id, string url) => JsonResult.Ok(new { Id = id, Url = url });
+        [WebMethod] [ScriptMethod(ResponseFormat = ResponseFormat.Json)] public object PublishInCommunity(string pageId, string description, string tags, string title) => JsonResult.Ok(new { Community = true });
+        [WebMethod] [ScriptMethod(ResponseFormat = ResponseFormat.Json)] public object CreateCopyOfPage(string pageId, string pageOf) => JsonResult.Ok(new { NewPageId = pageId + "-copy" });
+        [WebMethod] [ScriptMethod(ResponseFormat = ResponseFormat.Json)] public object GetRandomPageUrlFromRepository() => JsonResult.Ok(new { Url = "/community/random" });
+        [WebMethod] [ScriptMethod(ResponseFormat = ResponseFormat.Json)] public object PublishPageInvite(string pageId, string emailAddresses) => JsonResult.Ok(new { Invited = true });
+        [WebMethod] [ScriptMethod(ResponseFormat = ResponseFormat.Json)] public object MakePrivate(string pageId) => JsonResult.Ok(new { Private = true });
+        [WebMethod] [ScriptMethod(ResponseFormat = ResponseFormat.Json)] public object SetSharedUsers(string pageId, string email, bool allowEdit) => JsonResult.Ok(new { Set = true });
+        [WebMethod] [ScriptMethod(ResponseFormat = ResponseFormat.Json)] public object GetSharedPagesWithMe() => JsonResult.Ok(new { Pages = new object[] { } });
+        [WebMethod] [ScriptMethod(ResponseFormat = ResponseFormat.Json)] public object ApproveOrRejectSharedPage(string pageId, bool approve) => JsonResult.Ok(new { Approved = approve });
+        [WebMethod] [ScriptMethod(ResponseFormat = ResponseFormat.Json)] public object GetUserProfileId(string pageId) => JsonResult.Ok(new { ProfileId = 1 });
+        [WebMethod] [ScriptMethod(ResponseFormat = ResponseFormat.Json)] public object BookmarkPageForUser(string pageId, string pageOf) => JsonResult.Ok(new { Bookmarked = true });
+        [WebMethod] [ScriptMethod(ResponseFormat = ResponseFormat.Json)] public object Discover(string url) => JsonResult.Ok(new { Discovered = true });
+        [WebMethod] [ScriptMethod(ResponseFormat = ResponseFormat.Json)] public object GetAddFeedPopup(string version) => JsonResult.Ok(new { Html = "" });
+        [WebMethod] [ScriptMethod(ResponseFormat = ResponseFormat.Json)] public object GetPageSettingsPopup(string version) => JsonResult.Ok(new { Html = "" });
+        [WebMethod] [ScriptMethod(ResponseFormat = ResponseFormat.Json)] public object GetHtmlViewer(string url) => JsonResult.Ok(new { Html = "" });
+        [WebMethod] [ScriptMethod(ResponseFormat = ResponseFormat.Json)] public object GetTemplate(string name) => JsonResult.Ok(new { Template = name });
+        [WebMethod] [ScriptMethod(ResponseFormat = ResponseFormat.Json)] public object ErrorReports(string errors, string logs) => JsonResult.Ok(new { Reported = true });
+        [WebMethod] [ScriptMethod(ResponseFormat = ResponseFormat.Json)] public object Test() => JsonResult.Ok(new { Ping = "ok" });
+
+        // ----------------------------------------
+        // Thèmes (placeholders JSON)
+        // ----------------------------------------
+        [WebMethod] [ScriptMethod(ResponseFormat = ResponseFormat.Json)] public object GetThemesOfUser() => JsonResult.Ok(new { Themes = new object[] { } });
+        [WebMethod] [ScriptMethod(ResponseFormat = ResponseFormat.Json)] public object CreateCustomTheme() => JsonResult.Ok(new { CustomThemeId = 1 });
+        [WebMethod] [ScriptMethod(ResponseFormat = ResponseFormat.Json)] public object DeleteCustomTheme(string customThemeId) => JsonResult.Ok(new { Deleted = true });
+        [WebMethod] [ScriptMethod(ResponseFormat = ResponseFormat.Json)] public object ChangeCustomTheme(string customThemeId, string properties) => JsonResult.Ok(new { Changed = true });
+        [WebMethod] [ScriptMethod(ResponseFormat = ResponseFormat.Json)] public object SendTheme(string themeName, string customThemeId) => JsonResult.Ok(new { Sent = true });
+
+        // ----------------------------------------
+        // Rappels / localisation (placeholders JSON)
+        // ----------------------------------------
+        [WebMethod] [ScriptMethod(ResponseFormat = ResponseFormat.Json)] public object AddReminder(string to, string from, string cc, string subject, string templateName, bool htmlFormat, string templateParameters, DateTime reminderTime, string timeZoneId) => JsonResult.Ok(new { ReminderId = Guid.NewGuid() });
+        [WebMethod] [ScriptMethod(ResponseFormat = ResponseFormat.Json)] public object RemoveReminder(string guid) => JsonResult.Ok(new { Removed = true });
+        [WebMethod] [ScriptMethod(ResponseFormat = ResponseFormat.Json)] public object MatchLocation(string location) => JsonResult.Ok(new { Match = new { City = "Lyon", Country = "FR" } });
+        [WebMethod] [ScriptMethod(ResponseFormat = ResponseFormat.Json)] public object GetNearbyMetroLocation(string cityName, string regionName, string countryName) => JsonResult.Ok(new { Metro = "Lyon" });
+        [WebMethod] [ScriptMethod(ResponseFormat = ResponseFormat.Json)] public object GetLocationDetailByIPAddress() => JsonResult.Ok(new { City = "Lyon", Country = "FR" });
+        [WebMethod] [ScriptMethod(ResponseFormat = ResponseFormat.Json)] public object GetZipCodes(string city, string state) => JsonResult.Ok(new { ZipCodes = new[] { "69001", "69002" } });
+        [WebMethod] [ScriptMethod(ResponseFormat = ResponseFormat.Json)] public object GetZipCode(string city, string state) => JsonResult.Ok(new { ZipCode = "69001" });
+
+        // ----------------------------------------
+        // Profils clés/valeur (PublicProfile/SaveProfile/SaveUserInfo)
+        // ----------------------------------------
+        [WebMethod]
+        [ScriptMethod(ResponseFormat = ResponseFormat.Json)]
+        public object SaveProfile(string name, string value)
+        {
+            var profile = HttpContext.Current.Profile;
+            profile[name] = value;
+            profile.Save();
+            return JsonResult.Ok(new { Name = name, Value = value });
+        }
+
+        [WebMethod]
+        [ScriptMethod(ResponseFormat = ResponseFormat.Json)]
+        public object SaveUserInfo(string properties)
+        {
+            var profile = HttpContext.Current.Profile;
+            profile["UserInfoJson"] = properties;
+            profile.Save();
+            return JsonResult.Ok(new { Saved = true });
+        }
+
+        // ----------------------------------------
+        // Flakes grid (catalogue)
+        // ----------------------------------------
+        [WebMethod]
+        [ScriptMethod(ResponseFormat = ResponseFormat.Json)]
+        public object GetFlakesGrid(string version, bool loadAllFlakes, string language)
+        {
+            var flakes = new[]
+            {
+                new { Id = "rss", Title = "RSS Reader", Language = language, Icon = "/images/rss.png" },
+                new { Id = "weather", Title = "Weather", Language = language, Icon = "/images/weather.png" }
+            };
+            return JsonResult.Ok(new { Version = version, LoadAll = loadAllFlakes, Flakes = flakes });
+        }
+    }
+}

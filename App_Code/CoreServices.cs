@@ -1,0 +1,1954 @@
+﻿using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Net;
+using System.Text;
+using System.Web.Services;
+using System.Xml;
+using System.Xml.Serialization;
+using System.Text.RegularExpressions;
+using System.Web.Services.Protocols;
+using System.Web.Script.Services;
+using System.Configuration;
+using System.Web;
+using System.Web.Security;
+using System.Data.SqlClient;
+using System.Linq;
+using System.Data;
+using System.Globalization;
+using HtmlAgilityPack;
+using Pageflakes.Services; 
+using Pageflakes.Data; 
+using Pageflakes.Common;
+using System.Web.Script.Serialization;
+using Pageflakes.Utils;
+using Pageflakes.Utilities;
+
+
+namespace Pageflakes.ObjectModel
+{
+    /// <summary>
+    /// Description résumée de CoreServices
+    /// </summary>
+    [WebService(Namespace = "http://tempuri.org/")]
+    [WebServiceBinding(ConformsTo = WsiProfiles.BasicProfile1_1)]
+    // Pour autoriser l'appel de ce service Web depuis un script à l'aide d'ASP.NET AJAX, supprimez les marques de commentaire de la ligne suivante. 
+    [System.Web.Script.Services.ScriptService]
+    public class CoreServices : System.Web.Services.WebService
+    {
+        private const string ApiUrl = "http://api.ipinfodb.com/v2/ip_query.php?key={0}&ip={1}&timezone=false";
+        private string MapHtmlFile(string url)
+        {
+            string connString = ConfigurationManager.ConnectionStrings["PageflakesConnectionString"].ConnectionString;
+                    string sql = @"SELECT * FROM dbo.Module2 WHERE url = @url";
+                    string html = "";
+                    using (SqlConnection conn = new SqlConnection(connString)) 
+                    using (SqlCommand cmd = new SqlCommand(sql, conn)) { 
+                        cmd.Parameters.AddWithValue("@url", url); 
+                        conn.Open();
+                        using (SqlDataReader reader = cmd.ExecuteReader()) { 
+                            if (reader.Read()) {                                              
+                                html = reader.IsDBNull(reader.GetOrdinal("pageurl")) ? string.Empty : reader.GetString(reader.GetOrdinal("pageurl"));
+                            }
+                        }
+                    }
+                    //string physicalPath = Server.MapPath(html); // ex: "flakes/worldtimeclock.html" 
+                    string htmlfile =  HttpContext.Current.Server.MapPath(html);
+                    string loadedfile ="";
+                        if(File.Exists(htmlfile))                        
+                        {
+                            
+                            using(StreamReader readerHtml = new StreamReader(htmlfile))
+                            {
+                                loadedfile = readerHtml.ReadToEnd();
+                            }
+                        }
+            return loadedfile;
+        }
+        public CoreServices()
+        {
+
+            //Supprimez les marques de commentaire dans la ligne suivante si vous utilisez des composants conçus 
+            //InitializeComponent(); 
+        }
+        
+        [WebMethod]
+        public string AddReminder(string to, string from, string cc, string subject, string templateName, string[] templateParameters, string reminderTime, int timeZoneId)
+        {
+            try
+            {
+                // Ici tu pourrais insérer en base de données :
+                // Table Reminders (Id GUID, To, From, CC, Subject, TemplateName, Parameters, ReminderTime, TimeZoneId)
+                Guid reminderId = Guid.NewGuid();
+
+                // Exemple simplifié : retour du GUID
+                return reminderId.ToString();
+            }
+            catch (Exception ex)
+            {
+                // En cas d’erreur, tu peux renvoyer un GUID vide ou un message
+                return "Error: " + ex.Message;
+            }
+        }
+        // AddBookmark
+        [WebMethod]
+        public string AddBookmark(string title, string url)
+        {
+            try
+            {
+                // TODO: Persistance SQL (INSERT INTO Bookmarks ...)
+                return string.Format("Bookmark added: Title='{title}', Url='{url}'");
+            }
+            catch (Exception ex)
+            {
+                return "Error: " + ex.Message;
+            }
+        }
+        //Manque CanSendVerificationEmail
+
+        //A Modifier ChangePassword
+        [WebMethod]
+        public void ChangePassword(string oldPassword, string newPassword)
+        {
+            try
+            {
+                // Exemple simplifié : en pratique tu vérifierais l'ancien mot de passe
+                // dans ta base de données, puis mettrais à jour avec le nouveau.
+                // Exemple :
+                // if (!ValidateOldPassword(UserId, oldPassword)) throw new Exception("Invalid old password");
+                // UpdatePassword(UserId, newPassword);
+
+                // Ici, rien n'est retourné car la réponse SOAP est vide.
+            }
+            catch (Exception ex)
+            {
+                // Tu peux lever une SoapException pour signaler une erreur au client
+                throw new SoapException("Error changing password: " + ex.Message,
+                                        SoapException.ClientFaultCode);
+            }
+        }
+        // CreateNewModule
+        // CreateNewModule
+        [WebMethod]
+        [ScriptMethod(UseHttpGet=true)]
+        public Module2 CreateNewModule(string title, string url, int pageID, int row, int col)
+        {
+            var doc = new XmlDocument();
+            int CurrID = Pageflakes.Utilities.ModuleIdGenerator.GenerateModuleId();
+            string FlakesID= "m" + CurrID.ToString();
+            string htmlFile = MapHtmlFile(url);
+            try{
+                var flake = new Pageflakes.Services.Flake { 
+                    internalId = CurrID, 
+                    pageId = pageID, 
+                    col = col, 
+                    row = row, 
+                    title = title, 
+                    url = url // ou autre champ selon ton Flake.cs 
+                }; 
+                Pageflakes.Data.FlakeRepository.AddFlake(flake);
+                var part = ModuleParser.ParseModuleHtml(FlakesID, url, htmlFile); 
+                //part.id = CurrID; // IMPORTANT : ID interne INT 
+                //part.PageID = pageID; 
+                Pageflakes.Data.PagePartRepository.Add(part);
+                return new Module2{
+                    pageID = pageID,
+                    row = row,
+                    col = col,
+                    title = title,
+                    internalID = CurrID,
+                    id = "m" + CurrID.ToString(),
+                    url = url,
+                    expanded = true,
+                    Permission = new permission{CanEdit = true,CanClose = true,CanCollapse = true,CanDrag = true}
+                    ,Parts = ModuleParser.ParseModuleHtml(FlakesID,url,htmlFile),
+                    PrivateProfiles = new string[][]{},
+                    PublicProfiles = new string[][]{},
+                    ProtectedProfiles = new string[][]{},
+                    Profiles = new string[][]{}                                                                                                           
+                };                          
+            }
+            catch (Exception ex){
+                return new Module2{
+                    pageID = pageID,
+                    row = row,
+                    col = col,
+                    title = "Error",                            
+                    Parts = new PageParts{
+                        scripts = new List<ScriptTag>{
+                            new ScriptTag{id="error",src ="N/A", content = null}
+                            ,new ScriptTag{id="m" + CurrID.ToString(),src = "N/A", content = "N/A"}
+                        },styles = new List<Pageflakes.ObjectModel.StyleTag>{
+                            new Pageflakes.ObjectModel.StyleTag{
+                                href = "/f.axd?s=CommonFlakeCSS&t=c&v=217",
+                                id="CommonFlakeCSS",
+                                content =""
+                            }
+                        },body = ex.ToString(),
+                        id = "m" + CurrID.ToString(),
+                        title = title,
+                        url ="N/A",// doit ajouter URL
+                        icon ="images/pficon.gif",// doit ajouter icon
+                                //importUrl = "", // ajouter import
+                               // exportUrl = "", // ajouter export
+                                //xslUrl ="",//dois ajouter si necessaire
+                                
+                        texts = new string[]{}
+                    }
+                };      
+            }    
+        }   
+        // CreateNewPage
+        [WebMethod]
+        public Pageflakes.ObjectModel.pageSetting CreateNewPage(string title, int index)
+        {
+            try
+            {
+                int newId = new Random().Next(1000, 9999);
+
+                return new pageSetting
+                {
+                    ID = newId,
+                    VersionNo = 1,
+                    Name = title,
+                    OrderNo = index,
+                    SharingStatus = 0,
+                    ColumnCount = 3,
+                    OwnerName = "owner",
+                    OwnerFullname = "Owner Fullname",
+                    IsPublished = true,
+                    IsOwner = true,
+                    IsShared = false,
+                    Modules = new List<Module>
+                    {
+                        new Module
+                        {
+                            id = Guid.NewGuid().ToString(),
+                            row = 0,
+                            col = 0,
+                            title = "Sample Module",
+                            url = "http://example.com",
+                            internalID = 1,
+                            pageID = newId,
+                            expanded = true,
+                            Profiles = null,
+                            PrivateProfiles = null,
+                            ProtectedProfiles = null,
+                            PublicProfiles = null
+                        }
+                    },
+                    PageParts = new List<PageParts>
+                    {
+                        new PageParts
+                        {
+                            scripts = null,
+                            styles = null,
+                            body = "<div>Sample body</div>",
+                            id = Guid.NewGuid().ToString(),
+                            title = "Sample Part",
+                            url = "http://example.com",
+                            icon = "/images/icon.png",
+                            texts = null
+                        }
+                    },
+                    CanMoveFlakes = true,
+                    CanAddFlake = true,
+                    CanEditFlake = true,
+                    CanDeleteFlake = true,
+                    CanChangeFlake = true,
+                    CanChangePage = true,
+                    ColumnSizes = "33%,33%,34%"
+                };
+            }
+            catch (Exception ex)
+            {
+                return new pageSetting
+                {
+                    ID = -1,
+                    VersionNo = 0,
+                    Name = "Error: " + ex.Message,
+                    OrderNo = index,
+                    SharingStatus = 0,
+                    ColumnCount = 0,
+                    OwnerName = string.Empty,
+                    OwnerFullname = string.Empty,
+                    IsPublished = false,
+                    IsOwner = false,
+                    IsShared = false,
+                    Modules = new List<Module>(),
+                    PageParts = new List<PageParts>(),
+                    CanMoveFlakes = false,
+                    CanAddFlake = false,
+                    CanEditFlake = false,
+                    CanDeleteFlake = false,
+                    CanChangeFlake = false,
+                    CanChangePage = false,
+                    ColumnSizes = string.Empty
+                };
+            }
+        }
+        /*
+        // ChangeTheme
+        [WebMethod]
+        public ThemeResult ChangeTheme(string name)
+        {
+            try
+            {
+                return new ThemeResult
+                {
+                    ModuleHtml = string.Format("<div class='theme-module'>Theme applied: {name}</div>"),
+                    StylesheetHref = string.Format("/themes/{name}/style.css"),
+                    PopupHtml = string.Format("<div class='popup'>Theme {name} applied successfully</div>"),
+                    ThemePath = string.Format("/themes/{name}/")
+                };
+            }
+            catch (Exception ex)
+            {
+                return new ThemeResult
+                {
+                    ModuleHtml = string.Format("<div class='error'>Error: {ex.Message}</div>"),
+                    StylesheetHref = string.Empty,
+                    PopupHtml = string.Empty,
+                    ThemePath = string.Empty
+                };
+            }
+        }
+        */
+        // A Modifier Pour Appel BD
+        [WebMethod]
+        public string DeleteAllBookmark()
+        {
+            try
+            {
+                // Ici tu pourrais exécuter une commande SQL du type :
+                // DELETE FROM Bookmarks WHERE UserId = @UserId
+
+                // Exemple simplifié : confirmation
+                return "All bookmarks deleted successfully";
+            }
+            catch (Exception ex)
+            {
+                return "Error: " + ex.Message;
+            }
+        }
+        [WebMethod]
+        public string DeleteBookmark(int bookmarkId)
+        {
+            try
+            {
+                // Ici tu pourrais exécuter une commande SQL du type :
+                // DELETE FROM Bookmarks WHERE Id = @bookmarkId AND UserId = @UserId
+
+                // Exemple simplifié : confirmation
+                return string.Format("Bookmark with ID {bookmarkId} deleted successfully");
+            }
+            catch (Exception ex)
+            {
+                return "Error: " + ex.Message;
+            }
+        }
+        [WebMethod]
+        public void ErrorReports(string[] errors, string[] logs)
+        {
+            try
+            {
+                // Exemple fonctionnel : écrire les erreurs et logs dans un fichier
+                string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ErrorReports.log");
+                using (StreamWriter writer = new StreamWriter(path, true))
+                {
+                    writer.WriteLine("=== Error Report === " + DateTime.Now);
+
+                    if (errors != null)
+                    {
+                        writer.WriteLine("Errors:");
+                        foreach (var err in errors)
+                            writer.WriteLine(" - " + err);
+                    }
+
+                    if (logs != null)
+                    {
+                        writer.WriteLine("Logs:");
+                        foreach (var log in logs)
+                            writer.WriteLine(" - " + log);
+                    }
+
+                    writer.WriteLine();
+                }
+
+                // Pas de retour attendu : la réponse SOAP est vide
+            }
+            catch (Exception ex)
+            {
+                // En cas d’erreur, lever une SoapException pour que le client soit informé
+                throw new SoapException("Error while processing reports: " + ex.Message,
+                                        SoapException.ServerFaultCode);
+            }
+        }
+        [WebMethod]
+        public Pageflakes.Services.GetAddFeedPopupResult GetAddFeedPopup(string version)
+        {
+            try
+            {
+                // Exemple fonctionnel : construire un popup avec scripts/styles
+                return new Pageflakes.Services.GetAddFeedPopupResult
+                {
+                    scripts = new List<ScriptTag>
+                    {
+                        new ScriptTag { id = "script1", src = "/scripts/feed.js", content = "console.log('Feed popup loaded');" },
+                        new ScriptTag { id = "script2", src = "/scripts/utils.js", content = "console.log('Utils loaded');" }
+                    },
+                    styles = new List<StyleTag>
+                    {
+                        new StyleTag { id = "style1", href = "/styles/feed.css", content = ".popup { background:#fff; }" },
+                        new StyleTag { id = "style2", href = "/styles/theme.css", content = "body { font-family:Arial; }" }
+                    },
+                    body = string.Format("<div class='popup'>Add Feed Popup - Version {version}</div>"),
+                    id = Guid.NewGuid().ToString(),
+                    title = "Add Feed",
+                    url = "/feeds/add",
+                    icon = "/images/feed-icon.png",
+                    texts = "<schema>...</schema><xml>...</xml>"
+                };
+            }
+            catch (Exception ex)
+            {
+                return new Pageflakes.Services.GetAddFeedPopupResult
+                {
+                    scripts = new List<ScriptTag>(),
+                    styles = new List<StyleTag>(),
+                    body = "Error: " + ex.Message,
+                    id = string.Empty,
+                    title = "Error",
+                    url = string.Empty,
+                    icon = string.Empty,
+                    texts = string.Empty
+                };
+            }
+        }
+        [WebMethod]
+        public string GetAllBookmarksHtml()
+        {
+            try
+            {
+                // Définir une classe simple pour représenter un bookmark
+                var bookmarks = new List<Pageflakes.Services.Bookmark>
+                {
+                    new Pageflakes.Services.Bookmark { Title = "Pageflakes", Url = "http://www.Pageflakes.com" },
+                    new Pageflakes.Services.Bookmark { Title = "Microsoft", Url = "http://www.microsoft.com" },
+                    new Pageflakes.Services.Bookmark { Title = "Copilot", Url = "http://copilot.microsoft.com" }
+                };
+
+                var sb = new StringBuilder();
+                sb.Append("<ul class='bookmarks'>");
+                foreach (Pageflakes.Services.Bookmark bm in bookmarks)
+                {
+                    sb.AppendFormat("<li><a href='{0}' target='_blank'>{1}</a></li>", bm.Url, bm.Title);
+                }
+                sb.Append("</ul>");
+
+                return sb.ToString();
+            }
+            catch (Exception ex)
+            {
+                // Utiliser string.Format au lieu de l’interpolation
+                return string.Format("<div class='error'>Error retrieving bookmarks: {0}</div>", ex.Message);
+            }
+        }
+        [WebMethod]
+        public string GetFlakesGrid(string version, bool loadAllFlakes)
+        {
+            try
+            {
+                // Exemple fonctionnel : construire une grille HTML des flakes
+                var sb = new StringBuilder();
+                sb.Append("<div class='flakes-grid'>");
+                sb.AppendFormat("<p>Version: {0}</p>", version);
+                sb.AppendFormat("<p>Load all flakes: {0}</p>", loadAllFlakes);
+
+                // Simuler quelques flakes
+                sb.Append("<ul>");
+                sb.Append("<li>Flake 1 - Weather</li>");
+                sb.Append("<li>Flake 2 - News</li>");
+                sb.Append("<li>Flake 3 - Stocks</li>");
+                if (loadAllFlakes)
+                {
+                    sb.Append("<li>Flake 4 - Calendar</li>");
+                    sb.Append("<li>Flake 5 - Email</li>");
+                }
+                sb.Append("</ul>");
+
+                sb.Append("</div>");
+
+                return sb.ToString();
+            }
+            catch (Exception ex)
+            {
+                return string.Format("<div class='error'>Error building flakes grid: {ex.Message}</div>");
+            }
+        }
+        [WebMethod]
+        [ScriptMethod(UseHttpGet = true)]
+        public string GetWWHtml()
+        {
+            try
+            {
+                // Chemin physique vers ww.html 
+                string path = HttpContext.Current.Server.MapPath("~/ww/ww.html"); 
+                // Lecture du fichier HTML 
+                string html = File.ReadAllText(path); 
+                // Renvoi du HTML brut au framework 
+                return html;                
+            }
+            catch (Exception ex)
+            {
+                return ex.ToString();
+            }
+        }
+                //GetLocationByIpAdress
+
+  
+           /*
+            [WebMethod]
+            [ScriptMethod(UseHttpGet = true)]
+            public Pageflakes.ObjectModel.location GetLocationDetailByIPAddress()
+            {
+            var location = new Pageflakes.ObjectModel.location
+            {
+            City = "Unknown",
+            RegionName = "",
+            CountryName = "Unknown",
+            TimeZone = 0,
+            ZipCode = 0
+            };
+
+            try
+            {
+            using (var client = new WebClient())
+            {
+            client.Headers[HttpRequestHeader.UserAgent] = "Pageflakes/1.0";
+            client.Encoding = Encoding.UTF8;
+
+            // HTTP (pas TLS), compatible ASP.NET 4.5
+            string json = client.DownloadString("http://ip-api.com/json/");
+            var serializer = new JavaScriptSerializer();
+            var data = serializer.Deserialize<Dictionary<string, object>>(json);
+
+            string status = GetString(data, "status", "fail");
+            if (!string.Equals(status, "success", StringComparison.OrdinalIgnoreCase))
+            {
+                // En cas d'échec ip-api renvoie "fail" et "message"
+                System.Console.WriteLine("IP-API failure: " + GetString(data, "message", "unknown error"));
+                return location; // garder valeurs par défaut
+            }
+
+            // Mapping des champs ip-api
+            return new Pageflakes.ObjectModel.location
+            {
+                CountryName = GetString(data, "country", "Unknown"),
+                RegionName       = GetString(data, "regionName", ""),
+                City        = GetString(data, "city", "Unknown"),
+                ZipCode     = GetInt32(data, "zip", 0),
+                TimeZone    = GetInt32(data, "timezone", 0) // si ip-api renvoie un champ timezone
+                // Latitude   = GetDouble(data, "lat", 0.0),
+                // Longitude  = GetDouble(data, "lon", 0.0)
+            };
+                }
+            }
+            catch (Exception ex)
+            {
+            System.Console.WriteLine("Erreur GetLocationDetailByIPAddress: " + ex.Message);
+            return location; // renvoyer valeurs par défaut en cas d'exception
+            }
+            }*/
+            // Helpers robustes pour JavaScriptSerializer GetLocationByIPAddress()
+        private static string GetString(Dictionary<string, object> data, string key, string defaultValue)
+        {
+            if (data == null || !data.ContainsKey(key) || data[key] == null)
+                return defaultValue;
+
+            object v = data[key];
+
+            // En .NET 4.5, pas de pattern matching "is string s"
+            if (v is string)
+                return (string)v;
+
+            return Convert.ToString(v, CultureInfo.InvariantCulture);
+        }
+        private static double GetDouble(Dictionary<string, object> data, string key, double defaultValue)
+        {
+            if (data == null || !data.ContainsKey(key) || data[key] == null)
+                return defaultValue;
+
+            object v = data[key];
+
+            if (v is double) return (double)v;
+            if (v is float) return (double)(float)v;
+            if (v is decimal) return (double)(decimal)v;
+            if (v is int) return (double)(int)v;
+            if (v is long) return (double)(long)v;
+
+            double parsed;
+            if (double.TryParse(Convert.ToString(v, CultureInfo.InvariantCulture),
+                                NumberStyles.Any,
+                                CultureInfo.InvariantCulture,
+                                out parsed))
+            {
+                return parsed;
+            }
+
+            return defaultValue;
+        }
+        private static int GetInt32(Dictionary<string, object> data, string key, int defaultValue)
+        {
+            if (data == null || !data.ContainsKey(key) || data[key] == null) return defaultValue;
+            var v = data[key];
+
+            if (v is int) return (int)v;
+            if (v is long) return (int)(long)v; // prudence: cast
+            if (v is double) return (int)(double)v;
+            if (v is float) return (int)(float)v;
+            if (v is decimal) return (int)(decimal)v;
+
+            int parsed;
+            if (int.TryParse(Convert.ToString(v, CultureInfo.InvariantCulture), NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed))
+                return parsed;
+
+            return defaultValue;
+        }
+        // Fin Helper GetLocationByIPAddresse()
+
+
+            /*
+        [WebMethod]
+        [ScriptMethod(UseHttpGet = true)]
+        public Pageflakes.ObjectModel.location GetLocationDetailByIPAddress2()
+        {
+            Pageflakes.ObjectModel.location ipLoc = new Pageflakes.ObjectModel.location();
+            string ipaddress;
+            //HttpRequest Request = new HttpRequest();
+
+            ipaddress = Context.Request.ServerVariables["HTTP_X_FORWARDED_FOR"];
+            if (ipaddress == "" || ipaddress == null)
+                ipaddress = Context.Request.ServerVariables["REMOTE_ADDR"];
+
+            DataTable dt = GetLocation(ipaddress);
+
+            if (dt != null)
+            {
+                if (dt.Rows.Count > 0)
+                {
+                    ipLoc.City = dt.Rows[0]["City"].ToString();
+                    //ipLoc.RegionName = dt.Rows[0]["RegionName"].ToString();
+                    //ipLoc.CountryName = dt.Rows[0]["CountryName"].ToString();
+                   // ipLoc.CountryCode = dt.Rows[0]["CountryCode"].ToString();
+                    //ipLoc.Longitude = (decimal)dt.Rows[0]["Longitude"];
+                    //ipLoc.Latitude = (decimal)dt.Rows[0]["Latitude"];
+
+                }
+                else
+                {
+
+                }
+            }
+            return (Pageflakes.ObjectModel.location)ipLoc;
+        }
+            */
+        [WebMethod]
+        [ScriptMethod(ResponseFormat = ResponseFormat.Json)]
+        public List<Pageflakes.ObjectModel.Module> GetModules(int pageId)
+        {
+            try
+            {
+                // Exemple fonctionnel : récupérer les Modules depuis une source (BDD, etc.)
+                // Ici on simule avec une liste en mémoire
+                var Modules = new List<Module>
+                {
+                    new Module
+                    {
+                        id = Guid.NewGuid().ToString(),
+                        row = 0,
+                        col = 0,
+                        title = "Weather",
+                        url = "http://10.0.0.1/Pageflakes/flakes",
+                        internalID = 101,
+                        pageID = pageId,
+                        expanded = true,
+                        Profiles = new string [][]{},
+                        PrivateProfiles = new string[][]{},
+                            ProtectedProfiles = new string[][]{},
+                            PublicProfiles = new string[][]{}
+                    },
+                    new Module
+                    {
+                        id = Guid.NewGuid().ToString(),
+                        row = 0,
+                        col = 1,
+                        title = "News",
+                        url = "http://example.com/news",
+                        internalID = 102,
+                        pageID = pageId,
+                        expanded = false,
+                        Profiles =new string [][]{},
+                        PrivateProfiles = new string[][]{},
+                            ProtectedProfiles = new string[][]{},
+                            PublicProfiles = new string[][]{}
+                    }
+                };
+
+                return Modules;
+            }
+            catch (Exception ex)
+            {
+                // En cas d’erreur, renvoyer une liste vide ou lever une SoapException
+                return new List<Module>();
+            }
+        }
+
+        [WebMethod]
+        [ScriptMethod(ResponseFormat = ResponseFormat.Json, UseHttpGet=true)]
+        public PageParts GetPage(string id, string url)
+        {
+            string htmlFile = MapHtmlFile(url);
+            PageParts parts = ModuleParser.ParseModuleHtml(id,url,htmlFile);    
+                    
+            return parts;
+        }
+        /*
+        [WebMethod]
+        [ScriptMethod(ResponseFormat= ResponseFormat.Json, UseHttpGet = true)]
+        public List<Module> GetPageModules (int pageId)
+        {
+            try
+            {
+            var Mod = new List<Module>
+            {
+             new Module
+             {
+                PageID= 1,
+                Col = 1,
+                Row =0,
+                Expanded = true,
+                Title ="Test Page",
+                PageParts = new PageParts
+                {
+                    Body =""
+                },
+             }
+            };
+                return Mod;
+            }
+            catch(Exception ex)
+            {
+            return new List<Module>();
+            }
+        }
+        */
+
+        [WebMethod]
+        [ScriptMethod(ResponseFormat = ResponseFormat.Json, UseHttpGet = true)]
+        public Pageflakes.ObjectModel.pageSetting GetPageContent(Guid userGuid, int pageId, string siteVersion)
+        {
+            int ModuleId = Pageflakes.Utilities.ModuleIdGenerator.GenerateModuleId();
+            try
+            {                
+
+                return new pageSetting
+                {
+                    
+                            ID = pageId ,                            
+                            IsOwner = true,
+                            IsNewlyShared = false,
+                            IsPublished = false,
+                            IsShared = false,
+                            Modules = new List<Pageflakes.ObjectModel.Module>{
+                                new Module{
+                                    id="m" + pageId,
+                                    internalID = pageId,
+                                    pageID=pageId,
+                                    url = "/flakes/WeatherComFlake/Weather.html?useLocation=true",
+                                    title = "Weather Flake",                                    
+                                    Permission =new permission{
+                                        CanClose=true,
+                                        CanCollapse=true,
+                                        CanDrag=true,
+                                        CanEdit=true
+                                    },
+                                    col=1,
+                                    row=0,
+                                    expanded = true,
+                                    PrivateProfiles ={},
+                                    PublicProfiles={},
+                                    ProtectedProfiles = {},
+                                    Profiles = new string[][] {
+                                         new  string[] {"UseLocation = True"} 
+                                    }                                   
+                                }
+                            },
+                            PageParts= new List<PageParts>{
+                                new PageParts{
+                                    scripts = new List<ScriptTag>{
+                                        new ScriptTag{
+                                            id="CommonFlakeJS_TopFlakes",
+                                            src="/f.axd?s=CommonFlakeJS_TopFlakes&t=j&v=217",
+                                            content=""
+                                        },
+                                        new ScriptTag{
+                                            id="m"+ pageId + "Instance",
+                                            src="",
+                                            content ="$m" + pageId + "=function(){return new WeatherComFlake('m295724907');}"
+                                        }
+                                    },
+                                    styles = new List<StyleTag>{
+                                        new StyleTag{
+                                            id="CommonFlakeCSS",
+                                            href="/f.axd?s=CommonFlakeCSS&t=c&v=217",
+                                            content=""
+                                        }
+                                    },
+                                    body="",
+                                    id="m" + pageId,
+                                    title="the Weather Channel&amp;reg;",
+                                    url="/flakes/WeatherComFlake/Weather.html?useLocation=true",
+                                    icon="/images/pficon.gif",
+                                    //import
+                                    //export
+                                    //xslUrl
+                                    Permission = new permission{
+                                        CanClose = true,
+                                        CanCollapse = true,
+                                        CanDrag = true,
+                                        CanEdit = true
+                                    }
+                                    //text
+                                }
+                            },
+                            CanInviteOthers = false,
+                            CanAddFlake = true,
+                            CanChangeFlake = true,
+                            CanChangePage = true,
+                            CanDeleteFlake = true,
+                            CanEditFlake = true,
+                            CanMoveFlakes = true,
+                            CanRemovePage = true,
+                            Theme = new PageTheme2{
+                                CanDelete = false,
+                                CanEdit = false,                        
+                                CSS=".menu * { color:#ffffff; font:#ffffff; } .menu a { color:#ffffff; float:left; font-weight:bold; text-decoration:none; }",
+                                IsCustomTheme = false,
+                                ThemeID = 12,
+                                ThemeHandlerUrl="/p.axd?i=12&t=&h=www.pageflakes.com&v=4&b=Alexa-1&m=0",
+                                ThemeName="Cool Blue",
+                                ThemeShortcut="T12"  
+                            },
+                            ColumnCount = 3,
+                            ColumnSizes ="33%,33%,33%",
+                            HasChanged = false,
+                            HitCount =0,
+                            Name = "New Page",
+                            OrderNo =1,
+                            OwnerFullname="",
+                            OwnerName="",
+                            Scripts="",
+                            SharedBy =string.Empty,
+                            SharingStatus= 0,
+                            Stylesheets=""                        
+                        
+                    
+                };
+            }
+            catch (Exception ex)
+            {
+                // Log interne
+                System.Diagnostics.Trace.WriteLine("GetPageContent error: " + ex);
+                // Retour minimal en cas d'erreur
+                return new pageSetting
+                {
+                    
+                            ID = pageId ,
+                            IsOwner = true,
+                            IsNewlyShared = false,
+                            IsPublished = false,
+                            IsShared = false,
+                            Modules = new List<Pageflakes.ObjectModel.Module>{
+                                new Module{
+                                    id="m" + ModuleId.ToString(),
+                                    internalID = ModuleId,
+                                    pageID=pageId,
+                                    url = "__WEATHERCOMFLAKE__?useLocation=true",
+                                    title = "Weather Flake",                                    
+                                    Permission =new permission{
+                                        CanClose=true,
+                                        CanCollapse=true,
+                                        CanDrag=true,
+                                        CanEdit=true
+                                    },
+                                    col=1,
+                                    row=0,
+                                    expanded = true,
+                                    PrivateProfiles ={},
+                                    PublicProfiles={},
+                                    ProtectedProfiles = {},
+                                    Profiles = new string[][] {
+                                         new  string[] {"UseLocation = True"} 
+                                    }                                   
+                                }
+                            },
+                            PageParts= new List<PageParts>{
+                                new PageParts{
+                                    scripts = new List<ScriptTag>{
+                                        new ScriptTag{
+                                            id="CommonFlakeJS_TopFlakes",
+                                            src="/f.axd?s=CommonFlakeJS_TopFlakes&t=j&v=217",
+                                            content=""
+                                        },
+                                        new ScriptTag{
+                                            id="m"+ ModuleId.ToString() + "Instance",
+                                            src="",
+                                            content ="$m" + ModuleId.ToString() + "=function(){return new WeatherComFlake('m295724907');}"
+                                        }
+                                    },
+                                    styles = new List<StyleTag>{
+                                        new StyleTag{
+                                            id="CommonFlakeCSS",
+                                            href="/f.axd?s=CommonFlakeCSS&t=c&v=217",
+                                            content=""
+                                        }
+                                    },
+                                    body="",
+                                    id="m" + ModuleId.ToString(),
+                                    title="the Weather Channel&amp;reg;",
+                                    url="/flakes/WeatherComFlake/Weather.html?useLocation=true",
+                                    icon="/images/pficon.gif",
+                                    //import
+                                    //export
+                                    //xslUrl
+                                    Permission = new permission{
+                                        CanClose = true,
+                                        CanCollapse = true,
+                                        CanDrag = true,
+                                        CanEdit = true
+                                    }
+                                    //text
+                                }
+                            },
+                            CanInviteOthers = false,
+                            CanAddFlake = true,
+                            CanChangeFlake = true,
+                            CanChangePage = true,
+                            CanDeleteFlake = true,
+                            CanEditFlake = true,
+                            CanMoveFlakes = true,
+                            CanRemovePage = true,
+                            Theme = new PageTheme2{
+                                CanDelete = false,
+                                CanEdit = false,                        
+                                CSS=".menu * { color:#ffffff; font:#ffffff; } .menu a { color:#ffffff; float:left; font-weight:bold; text-decoration:none; }",
+                                IsCustomTheme = false,
+                                ThemeID = 12,
+                                ThemeHandlerUrl="/p.axd?i=12&t=&h=www.pageflakes.com&v=4&b=Alexa-1&m=0",
+                                ThemeName="Cool Blue",
+                                ThemeShortcut="T12"  
+                            },
+                            ColumnCount = 3,
+                            ColumnSizes ="33%,33%,33%",
+                            HasChanged = false,
+                            HitCount =0,
+                            Name = "New Page",
+                            OrderNo =1,
+                            OwnerFullname="",
+                            OwnerName="",
+                            Scripts="",
+                            SharedBy =string.Empty,
+                            SharingStatus= 0,
+                            Stylesheets=""                        
+                        
+                    
+                };
+            }
+        }
+
+        [WebMethod]
+        [ScriptMethod(ResponseFormat = ResponseFormat.Json, UseHttpGet = true)]
+        public List<Pageflakes.ObjectModel.PageParts> GetPageModules(int pageId)
+        {
+            
+            
+            try
+            {
+                // Exemple fonctionnel : récupérer les Modules d'une page
+                var parts = new List<PageParts>
+                {
+                    new PageParts
+                    {
+                        scripts = new List<ScriptTag>
+                        {
+                            new ScriptTag {
+                                id = "CommonFlakeJS_TopFlakes",
+                                src = "/Pageflakes/f.axd?s=CommonFlakeJS_TopFlakes&t=j&v=213en",
+                                content = null
+                        },
+                            new ScriptTag {
+                                id = "m313466497Instance",
+                                src = null,
+                                content = "\n$m313466497=function(){return new WeatherComFlake('m313466497');}"
+                                }
+                        },
+                        styles = new List<StyleTag>
+                        {
+                            new StyleTag {
+                                id = "CommonFlakeCSS",
+                                href = "/Pageflakes/f.axd?s=CommonFlakeCSS&t=c&v=217",
+                                content = (string)null
+                            }
+                        },
+                        body = "<div>Météo test inline</div>",
+                        id = "m313466497",
+                        title = "The Weather Channel®",
+                        url = "/Pageflakes/flakes/WeatherComFlake/Weather.html",
+                        icon = "images/pficon.gif",
+                        importUrl = (string)null,
+                        exportUrl = (string)null,
+                        //XlsUrl = (string)null,
+                        texts = new string[]{},
+                        Permission = new permission {
+                            CanClose = true,
+                            CanCollapse = true,
+                            CanDrag = true,
+                            CanEdit = true
+                        }
+                    }
+                };
+
+                return parts;
+            }
+            catch (Exception ex)
+            {
+                // En cas d’erreur, renvoyer une liste vide
+                return new List<PageParts>();
+            }
+        }
+        
+       
+
+        [WebMethod]
+        public string GetPageUrl(int pageId)
+        {
+            try
+            {
+                // Utiliser string.Format au lieu de $"..."
+                return string.Format("http://www.Pageflakes.com/page/{0}", pageId);
+            }
+            catch (Exception ex)
+            {
+                return "Error retrieving page URL: " + ex.Message;
+            }
+        }
+
+        [WebMethod]
+        public int GetPageVersionNo(int pageId)
+        {
+            try
+            {
+                // Exemple fonctionnel : récupérer le numéro de version d'une page
+                // En pratique, tu irais chercher cette info dans ta base de données
+                // Ici on simule avec une valeur calculée
+                int versionNo = pageId * 10; // exemple simple
+
+                return versionNo;
+            }
+            catch (Exception)
+            {
+                // En cas d’erreur, renvoyer une valeur par défaut
+                return -1;
+            }
+        }
+        /*
+        [WebMethod]
+        public GetPageflakeResult GetPageflake(string source, string pageID, string userUniqueName, string themeName)
+        {
+            try
+            {
+                return new GetPageflakeResult
+                {
+                    VersionSuffix = "v1.0",
+                    Language = "en",
+                    UserPublishURL = "http://www.Pageflakes.com/" + userUniqueName,
+                    UserUniqueName = userUniqueName,
+                    UserFullName = "Franck Architecte",
+                    UserGUID = Guid.NewGuid().ToString(),
+                    UserVersionNo = 1,
+                    CurrentPageID = Convert.ToInt32(pageID),
+                    CurrentPageVersionNo = 1,
+                    IsSubscribedForNewsletter = true,
+                    ThemeName = themeName,
+                    ViewingPageOf = userUniqueName,
+                    Timezone = 1,
+                    ZipCode = "26000",
+                    Template = new Template
+                    {
+                        ModuleHtml = "<div>Module HTML</div>",
+                        StylesheetHref = "/styles/theme.css",
+                        PopupHtml = "<div>Popup HTML</div>",
+                        ThemePath = "/themes/" + themeName
+                    },
+                    OpenLinksIn = 1,
+                    Pages = new List<PageSetting>
+                    {
+                        new PageSetting
+                        {
+                            ID = 101,
+                            VersionNo = 1,
+                            Name = "Home",
+                            OrderNo = 1,
+                            SharingStatus = 0,
+                            ColumnCount = 3,
+                            OwnerName = userUniqueName,
+                            OwnerFullname = "Franck Architecte",
+                            IsPublished = true,
+                            IsOwner = true,
+                            IsShared = false,
+                            CanMoveFlakes = true,
+                            CanAddFlake = true,
+                            CanEditFlake = true,
+                            CanDeleteFlake = true,
+                            CanChangeFlake = true,
+                            CanChangePage = true,
+                            ColumnSizes = "33%,33%,34%"
+                        },
+                        new PageSetting
+                        {
+                            ID = 102,
+                            VersionNo = 1,
+                            Name = "News",
+                            OrderNo = 2,
+                            SharingStatus = 0,
+                            ColumnCount = 2,
+                            OwnerName = userUniqueName,
+                            OwnerFullname = "Franck Architecte",
+                            IsPublished = true,
+                            IsOwner = true,
+                            IsShared = false,
+                            CanMoveFlakes = true,
+                            CanAddFlake = true,
+                            CanEditFlake = true,
+                            CanDeleteFlake = true,
+                            CanChangeFlake = true,
+                            CanChangePage = true,
+                            ColumnSizes = "50%,50%"
+                        }
+                    },
+                    IsAnonymous = false,
+                    IsMySite = true,
+                    PageSharedWithMeCount = 0,
+                    ShowSharedPagesWithMine = false,
+                    DownloadFeedsAutometically = true,
+                    Channels = new List<RSSChannel>
+                    {
+                        new RSSChannel
+                        {
+                            Type = "RSS",
+                            FeedSource = "http://example.com/rss",
+                            ReadItemIds = "1,2,3"
+                        },
+                        new RSSChannel
+                        {
+                            Type = "Atom",
+                            FeedSource = "http://example.com/atom",
+                            ReadItemIds = "10,11"
+                        }
+                    },
+                    IsFirstVisit = false,
+                    ErrorMsg = string.Empty
+                };
+            }
+            catch (Exception ex)
+            {
+                return new GetPageflakeResult
+                {
+                    VersionSuffix = "error",
+                    Language = "en",
+                    ErrorMsg = ex.Message
+                };
+            }
+        }
+        */
+        [WebMethod]
+        public List<Pageflakes.ObjectModel.PageParts> GetPages(object[] pageInfos)
+        {
+            try
+            {
+                var pages = new List<PageParts>();
+
+                // Exemple fonctionnel : construire deux pages fictives
+                pages.Add(new PageParts
+                {
+                    scripts = new List<ScriptTag>
+                    {
+                        new ScriptTag { id = "script1", src = "/scripts/page1.js", content = "console.log('Page1 loaded');" }
+                    },
+                    styles = new List<StyleTag>
+                    {
+                        new StyleTag { id = "style1", href = "/styles/page1.css", content = ".page1 { background:#fafafa; }" }
+                    },
+                    body = "<div>Page 1 content</div>",
+                    id = "page1",
+                    title = "First Page",
+                    url = "http://example.com/page1",
+                    icon = "/images/page1.png",
+                    texts = new string[]{}
+                });
+
+                pages.Add(new PageParts
+                {
+                    scripts = new List<ScriptTag>
+                    {
+                        new ScriptTag { id = "script2", src = "/scripts/page2.js", content = "console.log('Page2 loaded');" }
+                    },
+                    styles = new List<StyleTag>
+                    {
+                        new StyleTag { id = "style2", href = "/styles/page2.css", content = ".page2 { background:#eee; }" }
+                    },
+                    body = "<div>Page 2 content</div>",
+                    id = "page2",
+                    title = "Second Page",
+                    url = "http://example.com/page2",
+                    icon = "/images/page2.png",
+                    texts = new string[]{}
+                });
+
+                return pages;
+            }
+            catch (Exception ex)
+            {
+                // En cas d’erreur, renvoyer une liste vide
+                return new List<PageParts>();
+            }
+        }
+
+        [WebMethod]
+        public void GetPassword(string email)
+        {
+            try
+            {
+                // Exemple fonctionnel : déclencher un processus de récupération
+                // En production, tu enverrais un email de réinitialisation
+                // ou un lien sécurisé au lieu de renvoyer le mot de passe.
+
+                // Ici on simule simplement un log
+                System.Diagnostics.Debug.WriteLine("Password reset requested for: " + email);
+
+                // Pas de retour attendu : la réponse SOAP est vide
+            }
+            catch (Exception ex)
+            {
+                // En cas d’erreur, lever une SoapException pour informer le client
+                throw new System.Web.Services.Protocols.SoapException(
+                    "Error processing GetPassword: " + ex.Message,
+                    System.Web.Services.Protocols.SoapException.ServerFaultCode
+                );
+            }
+        }
+        [WebMethod]
+        [ScriptMethod(ResponseFormat = ResponseFormat.Json, UseHttpGet = true)]
+        public Pageflakes.ObjectModel.My GetPublicUrlInfo()
+        {
+            Pageflakes.ObjectModel.My PublicUrl = new Pageflakes.ObjectModel.My{
+                FirstName = "Luffy26"
+            };
+            return PublicUrl;
+        }
+        //Voir DB
+        [WebMethod]
+        public List<string> GetPublishedPage(int pageId)
+        {
+            try
+            {
+                // Exemple fonctionnel : récupérer les pages publiées
+                // En pratique, tu irais chercher ces infos dans ta base de données
+                var publishedPages = new List<string>();
+
+                // Simuler deux résultats
+                publishedPages.Add("http://www.Pageflakes.com/page/" + pageId + "/public1");
+                publishedPages.Add("http://www.Pageflakes.com/page/" + pageId + "/public2");
+
+                return publishedPages;
+            }
+            catch (Exception ex)
+            {
+                // En cas d’erreur, renvoyer une liste vide
+                return new List<string>();
+            }
+        }
+        //Voir DB
+        [WebMethod]
+        public List<string> GetSharedPagesWithMe()
+        {
+            try
+            {
+                // Exemple fonctionnel : récupérer les pages partagées avec l’utilisateur
+                // En pratique, tu irais chercher ces infos dans ta base de données
+                var sharedPages = new List<string>();
+
+                // Simuler deux résultats
+                sharedPages.Add("http://www.Pageflakes.com/page/shared1");
+                sharedPages.Add("http://www.Pageflakes.com/page/shared2");
+
+                return sharedPages;
+            }
+            catch (Exception ex)
+            {
+                // En cas d’erreur, renvoyer une liste vide
+                return new List<string>();
+            }
+        }
+        //Voir DB
+        [WebMethod]
+        public List<string> GetSharedUserNames(int pageId)
+        {
+            try
+            {
+                // Exemple fonctionnel : récupérer les noms des utilisateurs
+                // En pratique, tu irais chercher ces infos dans ta base de données
+                var sharedUsers = new List<string>();
+
+                // Simuler deux résultats
+                sharedUsers.Add("alice");
+                sharedUsers.Add("bob");
+
+                return sharedUsers;
+            }
+            catch (Exception ex)
+            {
+                // En cas d’erreur, renvoyer une liste vide
+                return new List<string>();
+            }
+        }
+        //VoirDB
+        [WebMethod]
+        public Pageflakes.ObjectModel.template GetTemplate(string name)
+        {
+            try
+            {
+                // Exemple fonctionnel : récupérer un template par son nom
+                // En pratique, tu irais chercher ces infos dans ta base de données ou fichiers
+                return new template
+                {
+                    ModuleHtml = "\u003cdiv class=\"flake_placeholder\"\u003e \u003cdiv class=\"flake\"\u003e \u003cdiv class=\"flake_header\" onmouseover=\"opqTb(this)\" onmouseout=\"alphaTb(this)\" id=\"handle_FLAKE_ID_\"\u003e \u003cdiv class=\"flake_toolbar\"\u003e \u003ca class=\"refresh_icon\" style=\"display:none;\" title=\"Refresh Flake\" id=\"refresh_FLAKE_ID_\" onmouseover=\"hover(this)\" onmouseout=\"hout(this)\" onclick=\"$module(\u0027_FLAKE_ID_\u0027).refresh()\"\u003eRefresh\u003c/a\u003e \u003ca class=\"sendFlake_icon\" id=\"sendFlake_FLAKE_ID_\" onmouseover=\"hover(this)\" onmouseout=\"hout(this)\" onmousedown=\"$stopBubble(event)\" onclick=\"$module(\u0027_FLAKE_ID_\u0027).showFlakeMenu()\"\u003eSend\u003c/a\u003e \u003ca class=\"settings_icon\" id=\"editLink_FLAKE_ID_\" title=\"Edit Flake settings\" onmouseover=\"hover(this)\" onmouseout=\"hout(this)\" onmousedown=\"$stopBubble(event)\" onclick=\"$module(\u0027_FLAKE_ID_\u0027).toggleEdit()\"\u003eEDIT\u003c/a\u003e \u003ca class=\"close_icon\" id=\"closeLink_FLAKE_ID_\" title=\"Remove Flake\" onmouseover=\"hover(this)\" onmousedown=\"$stopBubble(event)\" onmouseout=\"hout(this)\" onclick=\"$module(\u0027_FLAKE_ID_\u0027).close()\" \u003ex\u003c/a\u003e \u003c/div\u003e \u003cdiv class=\"flake_title\"\u003e \u003cdiv class=\"flake_icon\"\u003e\u003cimg OnError=\u0027$module(\"_FLAKE_ID_\").loadDefaultFavicon(\"icon_FLAKE_ID_\");\u0027 id=\"icon_FLAKE_ID_\" /\u003e\u003c/div\u003e \u003cdiv class=\"flake_name_container\"\u003e \u003cspan class=\"flake_name\" id=\"title_FLAKE_ID_\"\u003e_FLAKE_TITLE_\u003c/span\u003e \u003cspan class=\"rss_number\" id=\"number_FLAKE_ID_\"\u003e\u003c/span\u003e \u003c/div\u003e \u003c/div\u003e \u003c/div\u003e \u003cdiv id=\"editContainer_FLAKE_ID_\" style=\"display:none\" \u003e \u003ctable class=\"flake_tabbar\" cellspacing=\"0\" cellpadding=\"0\"\u003e \u003ctr\u003e \u003ctd width=\"100\" id=\"td_tab_basic_FLAKE_ID_\"\u003e\u003cdiv id=\"tab_basic_FLAKE_ID_\" class=\"edit_tabup\" onclick=\"$module(\u0027_FLAKE_ID_\u0027).showBasicSetting()\" disable=\"$remove(\u0027td_tab_basic_FLAKE_ID_\u0027)\" \u003eSettings\u003c/div\u003e\u003c/td\u003e \u003ctd width=\"100\" id=\"td_tab_other_FLAKE_ID_\"\u003e\u003cdiv id=\"tab_other_FLAKE_ID_\" class=\"edit_tabdown\" onclick=\"$module(\u0027_FLAKE_ID_\u0027).showAdvancedSetting()\" disable=\"$remove(\u0027td_tab_other_FLAKE_ID_\u0027)\" \u003ePreferences\u003c/div\u003e\u003c/td\u003e \u003ctd \u003e&nbsp;\u003c/td\u003e \u003c/tr\u003e \u003c/table\u003e \u003cdiv class=\"flake_settings\" \u003e \u003cdiv id=\"editBody_FLAKE_ID_\" style=\"padding:8px\"\u003e\u003c/div\u003e \u003cdiv id=\"editOthers_FLAKE_ID_\" style=\"padding:8px;display:none; height:100px\"\u003e \u003ctable width=100%\u003e \u003ctr\u003e\u003ctd width=70\u003eFlake title:\u003c/td\u003e\u003ctd\u003e\u003cinput style=\"width:70%\" type=\"text\" id=\"flakeTitleEdit_FLAKE_ID_\" onkeypress=\"if(event.keyCode==13)$module(\u0027_FLAKE_ID_\u0027).editEdit();\" value=\"_FLAKE_TITLE_\"/\u003e\u003c/td\u003e\u003c/tr\u003e \u003ctr\u003e\u003ctd\u003e&nbsp;\u003c/td\u003e\u003ctd\u003e\u003cinput type=\"button\" value=\"Save\" onclick=\"$module(\u0027_FLAKE_ID_\u0027).editEdit()\" class=\"button\"/\u003e&nbsp;&nbsp;\u003cinput type=\"button\" onclick=\"$module(\u0027_FLAKE_ID_\u0027).toggleEdit()\" class=\"button cancel\" value=\"Cancel\"/\u003e\u003c/td\u003e\u003c/tr\u003e \u003c/table\u003e \u003c/div\u003e \u003c/div\u003e \u003c/div\u003e \u003cdiv class=\"flake_content\" style=\"_FLAKE_COLLAPSED_\" id=\"body_FLAKE_ID_\"\u003e \u003cdiv class=\"flake_spaceholder\"\u003eLoading...\u003c/div\u003e \u003c/div\u003e \u003cdiv class=\"flake_footer\"\u003e\u003ca id=\"collapseLink_FLAKE_ID_\" title=\"Collapse Flake\" class=\"colapse_icon\" onmouseover=\"hover(this)\" onmouseout=\"hout(this)\" style=\"_FLAKE_COLLAPSED_\" onclick=\"$module(\u0027_FLAKE_ID_\u0027).collapse()\"\u003e-\u003c/a\u003e \u003ca id=\"expandLink_FLAKE_ID_\" class=\"expand_icon\" title=\"Expand Flake\" style=\"_FLAKE_EXPANDED_\" onmouseover=\"hover(this)\" onmouseout=\"hout(this)\" onclick=\"$module(\u0027_FLAKE_ID_\u0027).expand()\"\u003e+\u003c/a\u003e\u003c/div\u003e \u003c/div\u003e\u003c/div\u003e",
+                    StylesheetHref = "http://10.0.0.1/Pageflakes/App_Themes/T12/s.axd?s=CSS1&h=www.pageflakes.com&l=en&v=&b=Mozilla&m=5&t=T12",
+                    PopupHtml = "\u003cdiv class=\"flake_placeholder\"\u003e\u003cdiv class=\"flake\"\u003e\u003cdiv class=\"flake_header\" id=\"handle_FLAKE_ID_\" onmouseover=\"opqTb(this)\" onmouseout=\"alphaTb(this)\"\u003e\u003cdiv class=\"flake_toolbar\"\u003e\u003cdiv class=\"close_icon\" id=\"closeLink_FLAKE_ID_\" onmouseover=\"hover(this)\" onmouseout=\"hout(this)\"\u003ex\u003c/div\u003e\u003c/div\u003e\u003cdiv class=\"flake_title\"\u003e\u003cspan class=\"flake_icon\"\u003e\u003cimg src=\"images/pficon.gif\" id=\"icon_FLAKE_ID_\" /\u003e\u003c/span\u003e\u003cspan class=\"flake_name flake_name_popup\" id=\"title_FLAKE_ID_\"\u003e_FLAKE_TITLE_\u003c/span\u003e\u003c/div\u003e\u003c/div\u003e\u003cdiv class=\"popup_content\" id=\"body_FLAKE_ID_\"\u003eLoading...\u003c/div\u003e\u003cdiv class=\"flake_footer\"\u003e\u003c/div\u003e\u003c/div\u003e\u003c/div\u003e",
+                    ThemePath = "http://10.0.0.1/Pageflakes/App_Themes/T12/"                    
+                };
+            }
+            catch (Exception ex)
+            {
+                // En cas d’erreur, renvoyer un template avec message d’erreur
+                return new template
+                {
+                    ModuleHtml = "<div class='error'>Error loading template: " + ex.Message + "</div>",
+                    StylesheetHref = string.Empty,
+                    PopupHtml = string.Empty,
+                    ThemePath = string.Empty
+                };
+            }
+        }
+        [WebMethod]
+        [ScriptMethod(ResponseFormat = ResponseFormat.Json, UseHttpGet=true)]
+        public List<Pageflakes.ObjectModel.PageTheme2> GetThemesOfUser()
+        {
+            List<Pageflakes.ObjectModel.PageTheme2> themes = new List<Pageflakes.ObjectModel.PageTheme2>();
+            string connString = ConfigurationManager.ConnectionStrings["PageflakesConnectionString"].ConnectionString;
+
+            string sql = @" SELECT * FROM Pagetheme2Ref WHERE IsCustomTheme = 0 ORDER BY ThemeID "; 
+            using (SqlConnection conn = new SqlConnection(connString)) 
+            using (SqlCommand cmd = new SqlCommand(sql, conn)) { 
+                conn.Open(); 
+                using (SqlDataReader reader = cmd.ExecuteReader()) { 
+                    while (reader.Read()) { 
+                        Pageflakes.ObjectModel.PageTheme2 theme = new Pageflakes.ObjectModel.PageTheme2 { 
+                            ThemeID = reader.GetInt32(reader.GetOrdinal("ThemeID")),
+                            ThemeShortcut = reader.IsDBNull(reader.GetOrdinal("ThemeShortcut")) ? string.Empty : reader.GetString(reader.GetOrdinal("ThemeShortcut")),
+                            PreviewHandlerUrl = reader.IsDBNull(reader.GetOrdinal("PreviewHandlerUrl")) ? string.Empty : reader.GetString(reader.GetOrdinal("PreviewHandlerUrl")),                                                      
+                            ThemeName = reader.IsDBNull(reader.GetOrdinal("ThemeName")) ? string.Empty : reader.GetString(reader.GetOrdinal("ThemeName")), 
+                            CSS = reader.IsDBNull(reader.GetOrdinal("CSS")) ? string.Empty : reader.GetString(reader.GetOrdinal("CSS")), 
+                            PreviewGraphics = reader.IsDBNull(reader.GetOrdinal("PreviewGraphics")) ? string.Empty : reader.GetString(reader.GetOrdinal("PreviewGraphics")), 
+                            IsCustomTheme = reader.GetBoolean(reader.GetOrdinal("IsCustomTheme")),
+                            ThemeHandlerUrl = reader.IsDBNull(reader.GetOrdinal("ThemeHandlerUrl")) ? string.Empty : reader.GetString(reader.GetOrdinal("ThemeHandlerUrl"))
+                        }; 
+                    themes.Add(theme); 
+                    } 
+                } 
+            }
+
+            return themes;    
+        }
+        [WebMethod]
+        [ScriptMethod(ResponseFormat = ResponseFormat.Json, UseHttpGet=true )]
+        public List<string> GetTooltips()
+        {
+            var language = "fr";
+            var lang = "fr";
+            if (lang == "fr")
+                return new List<string> { "Astuce 1", "Astuce 2" };
+            else
+                return new List<string> { "Tip 1", "Tip 2" };
+    
+            /*
+            var tips = new List<object>();
+            using (var conn = new SqlConnection(ConnectionString))
+            using (var cmd = new SqlCommand("SELECT KeyName, Text FROM Tooltips WHERE Language=@lang", conn))
+            {
+                cmd.Parameters.AddWithValue("@lang", language);
+                conn.Open();
+                using (var reader = cmd.ExecuteReader())
+                {
+                    while (reader.Read())
+                    {
+                        tips.Add(new { Key = reader["KeyName"], Text = reader["Text"] });
+                    }
+                }
+            }
+            return new { Success = true, Language = language, Tooltips = tips };
+             * */
+            
+           
+        }
+        //IsUserRequiredToVerifyEmail Manquant
+        //Voir DB
+       
+        [WebMethod]
+        [ScriptMethod(UseHttpGet = true, ResponseFormat = ResponseFormat.Json)]
+        public List<string> MatchLocation1(string location)
+        {
+            var output = new List<string>();
+            if (string.IsNullOrWhiteSpace(location) || location.Length < 3)
+                return output; // rien si moins de 3 lettres
+                string requestUrl = string.Format(
+                    "http://geodb-cities-api.wirefreethought.com/v1/geo/cities?namePrefix={0}&limit=5",
+                HttpUtility.UrlEncode(location.Trim()));
+
+            using (var client = new WebClient())
+            {
+                string json = client.DownloadString(requestUrl);
+                var serializer = new JavaScriptSerializer();
+                var results = serializer.Deserialize<Dictionary<string, object>>(json);
+                if (results.ContainsKey("data"))
+                {
+                    var cities = results["data"] as object[];
+                    foreach (Dictionary<string, object> city in cities)
+                    {
+                        string cityName = city.ContainsKey("city") ? city["city"].ToString() : "";
+                        string country  = city.ContainsKey("country") ? city["country"].ToString() : "";
+                        string region   = city.ContainsKey("region") ? city["region"].ToString() : "";
+                        output.Add(string.Format("{0},|{1},|{2}", cityName, country, region));
+                    }
+                }
+            }
+            return output;
+        }
+        [WebMethod]
+        [ScriptMethod(ResponseFormat = ResponseFormat.Json, UseHttpGet=true )]
+        public string GetUserEmail()
+        {
+            return "Shinigami26@live.fr";
+        }
+        [WebMethod]
+        [ScriptMethod(UseHttpGet= true, ResponseFormat=ResponseFormat.Json)]
+        public List<string> MatchLocation(string location)
+        {
+            var output = new List<string>();
+
+            if (string.IsNullOrWhiteSpace(location))
+            {
+                output.Add("Invalid|Location");
+                return output;
+            }
+
+            string apiKey = "5672995c705a1b48cd178e10e73c6c4d"; // remplace par ta clé OpenWeatherMap
+            string requestUrl = string.Format(
+                "http://api.openweathermap.org/geo/1.0/direct?q={0}&limit=5&appid={1}",
+                HttpUtility.UrlEncode(location.Trim()), apiKey);
+
+           using (var client = new WebClient())
+            {
+                string json = client.DownloadString(requestUrl);
+                var serializer = new JavaScriptSerializer();
+                var results = serializer.Deserialize<List<Dictionary<string, object>>>(json);
+                foreach (var r in results)
+                {
+                    string City    = r.ContainsKey("name") ? r["name"].ToString() : "";
+                    string CountryName = r.ContainsKey("country") ? r["country"].ToString() : "";
+                    string state   = r.ContainsKey("state") ? r["state"].ToString() : "";
+                    output.Add(string.Format("{0},{1}", City, state));
+                    //output.Add(string.Format("{0},{2},{1}", City, CountryName, state));
+                }
+            }
+            return output;
+        }
+        [WebMethod]
+        public int MakePrivate(int pageId)
+        {
+            try
+            {
+                // Exemple fonctionnel : rendre une page privée
+                // En pratique, tu mettrais à jour ta base de données
+                // Ici on simule avec un retour "1" pour succès
+
+                // Logique simulée : si pageId > 0, succès
+                if (pageId > 0)
+                {
+                    // Exemple : UPDATE Pages SET IsPrivate = 1 WHERE Id = pageId
+                    return 1; // succès
+                }
+                else
+                {
+                    return 0; // échec
+                }
+            }
+            catch (Exception)
+            {
+                // En cas d’erreur, renvoyer -1
+                return -1;
+            }
+        }
+        //MatchLocation Manquant
+        //Voir DB
+        [WebMethod]
+        [ScriptMethod(UseHttpGet = true)]
+        public int MoveModuleToPage(int flakeId, int fromPageId, int toPageId) {
+            // 1. Récupérer le flake via son ID interne (int) 
+            var flake = Pageflakes.Data.FlakeRepository.GetFlake(flakeId); 
+            if (flake == null) { // Pageflakes renvoyait 0 si le module n'existait pas 
+                return 0; 
+            } // 2. Vérifier que la page cible existe 
+            var newPage = Pageflakes.Data.PageRepository.GetPage(toPageId); 
+            if (newPage == null) { // Pageflakes renvoyait 0 si la page n'existait pas 
+                return 0; 
+            } // 3. Mettre à jour la page du flake 
+            flake.pageId = toPageId; // 4. Réinitialiser la position (comportement Pageflakes) 
+            flake.col = 0; 
+            flake.row = 0; // 5. Sauvegarder le flake 
+            Pageflakes.Data.FlakeRepository.UpdateFlake(flake); // 6. Retourner 1 = succès 
+            return 1;
+        }
+        //Voir DB
+        [WebMethod]
+        public List<string> PublishInCommunity(int pageId, string description, string tags)
+        {
+            try
+            {
+                // Exemple fonctionnel : publier une page dans la communauté
+                // En pratique, tu mettrais à jour ta base de données
+                // Ici on simule avec un retour de confirmation
+
+                var result = new List<string>();
+                result.Add("Page " + pageId + " published successfully.");
+                result.Add("Tags applied: " + tags);
+
+                return result;
+            }
+            catch (Exception ex)
+            {
+                // En cas d’erreur, renvoyer un message d’erreur
+                var error = new List<string>();
+                error.Add("Error publishing page: " + ex.Message);
+                return error;
+            }
+        }
+        //Voir DB
+        [WebMethod]
+        public List<string> PublishPage(int pageId, string tags, string emailAddresses)
+        {
+            try
+            {
+                // Exemple fonctionnel : publier une page
+                // En pratique, tu mettrais à jour ta base de données et enverrais des notifications
+
+                var result = new List<string>();
+                result.Add("Page " + pageId + " published successfully.");
+                result.Add("Tags applied: " + tags);
+
+                if (!string.IsNullOrEmpty(emailAddresses))
+                {
+                    result.Add("Notifications sent to: " + emailAddresses);
+                }
+
+                return result;
+            }
+            catch (Exception ex)
+            {
+                // En cas d’erreur, renvoyer un message d’erreur
+                var error = new List<string>();
+                error.Add("Error publishing page: " + ex.Message);
+                return error;
+            }
+        }
+        [WebMethod]
+        //Voir DB
+        public string PublishPageInvite(int pageId, string[] emailAddresses)
+        {
+            try
+            {
+                // Exemple fonctionnel : envoyer des invitations
+                // En pratique, tu enverrais des emails ou mettrais à jour ta base de données
+
+                if (emailAddresses == null || emailAddresses.Length == 0)
+                {
+                    return "No email addresses provided.";
+                }
+
+                // Simuler l'envoi
+                string joined = string.Join(", ", emailAddresses);
+                return "Page " + pageId + " invitations sent to: " + joined;
+            }
+            catch (Exception ex)
+            {
+                // En cas d’erreur, renvoyer un message d’erreur
+                return "Error sending invitations: " + ex.Message;
+            }
+        }
+        //Voir DB Pour Suppression en cascade des module et descendant
+        [WebMethod]
+        [ScriptMethod(UseHttpGet= true, ResponseFormat=ResponseFormat.Json)]
+        public int RemoveModule(int id)
+        {
+            // 1. Récupérer le flake via son ID interne (int) 
+            var flake = Pageflakes.Data.FlakeRepository.GetFlake(id); 
+            if (flake == null) { // Pageflakes renvoyait 0 si le module/flake n'existait pas 
+                return 0; 
+            } // 2. Supprimer le flake (et automatiquement son PagePart) 
+            Pageflakes.Data.FlakeRepository.DeleteFlake(id); // 3. Retourner 1 = succès 
+            return 1;
+        }
+        //VoirDB 
+        [WebMethod]
+        [ScriptMethod(UseHttpGet= true, ResponseFormat=ResponseFormat.Json)]
+        public void RemovePage(int pageId)
+        {
+            // Récupérer la page 
+            var page = PageRepository.GetPage(pageId); 
+            if (page == null) return; // Pageflakes ne renvoyait pas d'erreur 
+            // Supprimer uniquement la page 
+            PageRepository.Delete(pageId); // SOAP vide : pas de retour
+        }
+        //Voir DB
+        [WebMethod]
+        public void RemoveReminder(Guid id)
+        {
+            try
+            {
+                // Exemple fonctionnel : suppression d'un rappel
+                // En pratique, tu mettrais à jour ta base de données :
+                // DELETE FROM Reminders WHERE Id = @id
+
+                System.Diagnostics.Debug.WriteLine(
+                    string.Format("Reminder {0} removed successfully.", id)
+                );
+
+                // Pas de retour attendu : la réponse SOAP est vide
+            }
+            catch (Exception ex)
+            {
+                // En cas d’erreur, lever une SoapException pour informer le client
+                throw new SoapException(
+                    "Error removing reminder: " + ex.Message,
+                    SoapException.ServerFaultCode
+                );
+            }
+        }
+        // Manque ResendVerificationEmail
+        //Voir DB
+        [WebMethod]
+        public void SaveLayout(PageProperties pageProperties, Flake[] modules) { 
+            if (pageProperties == null) 
+                throw new Exception("pageProperties is null"); 
+            if (modules == null) throw new Exception("flakes is null"); 
+            // --------------------------------------------------------- 
+            // 1. Charger ou créer la page 
+            // --------------------------------------------------------- 
+            var page = PageRepository.GetPage(pageProperties.id); 
+            if (page == null) { 
+                page = pageProperties; 
+            } 
+            else { 
+                page.index = pageProperties.index; 
+                page.title = pageProperties.title; 
+                page.columnCount = pageProperties.columnCount; 
+                page.columnSizes = pageProperties.columnSizes; 
+                page.Theme = pageProperties.Theme; 
+            } 
+            PageRepository.Save(page); 
+            // --------------------------------------------------------- 
+            // 2. Récupérer les flakes existants 
+            // --------------------------------------------------------- 
+            var existingFlakes = FlakeRepository .GetFlakesByPage(page.id) .ToDictionary(f => f.internalId); 
+            // --------------------------------------------------------- // 
+            //3. Mise à jour des flakes envoyés 
+            // --------------------------------------------------------- 
+            foreach (var fl in modules) { 
+                if (existingFlakes.ContainsKey(fl.internalId)) { 
+                    var f = existingFlakes[fl.internalId]; 
+                    f.pageId = fl.pageId; 
+                    f.col = fl.col; 
+                    f.row = fl.row; 
+                    f.expanded = fl.expanded; 
+                    f.isDirty = fl.isDirty; 
+                    FlakeRepository.UpdateFlake(f); 
+                    existingFlakes.Remove(fl.internalId); 
+                } 
+                else { 
+                    var newFlake = new Flake { 
+                        internalId = fl.internalId, 
+                        pageId = fl.pageId, 
+                        col = fl.col, 
+                        row = fl.row, 
+                        expanded = fl.expanded, 
+                        isDirty = fl.isDirty 
+                    }; 
+                    FlakeRepository.AddFlake(newFlake); 
+                } 
+            } // --------------------------------------------------------- 
+            // 4. Supprimer les flakes absents // --------------------------------------------------------- foreach (var leftover in existingFlakes.Values) { FlakeRepository.DeleteFlake(leftover.ID); } return 1;
+        }
+        [WebMethod]
+        public int SaveModule(int pageId, Flake moduleProperties)
+        {
+            if (moduleProperties == null)
+                throw new Exception("moduleProperties is null");
+                // Charger la page
+            var page = PageRepository.GetPage(pageId);
+            if (page == null)
+                throw new Exception("Page not found: " + pageId);
+            // Vérifier si le flake existe déjà
+            var existing = FlakeRepository.GetFlake(moduleProperties.internalId);
+            if (existing != null){
+                // Mise à jour du flake existant
+                existing.pageId = moduleProperties.pageId;
+                existing.col = moduleProperties.col;
+                existing.row = moduleProperties.row;
+                existing.title = moduleProperties.title;
+                existing.url = moduleProperties.url;
+                existing.expanded = moduleProperties.expanded;
+                existing.isDirty = moduleProperties.isDirty;
+                FlakeRepository.UpdateFlake(existing);
+            }
+            else{
+                    // Nouveau flake
+                var newFlake = new Flake
+                {
+                    internalId = moduleProperties.internalId,
+                    pageId = moduleProperties.pageId,
+                    col = moduleProperties.col,
+                    row = moduleProperties.row,
+                    title = moduleProperties.title,
+                    url = moduleProperties.url,
+                    expanded = moduleProperties.expanded,
+                    isDirty = moduleProperties.isDirty
+                };
+                FlakeRepository.AddFlake(newFlake);
+            }
+            // 🔥 OBLIGATOIRE : return final
+            return 1;
+        }
+        [WebMethod]
+        [ScriptMethod(ResponseFormat = ResponseFormat.Json)]
+        public SavePageResult SavePage(PageData pageData)
+        {
+            
+            if (pageData == null) 
+                throw new Exception("pageData is null"); 
+            bool isNewPage = (pageData.id < 0); 
+            int pageId = isNewPage ? ModuleIdGenerator.GeneratePageId() : pageData.id; 
+            var page = PageRepository.GetPage(pageId); 
+            // // --- CREATION --- // 
+            if (page == null) { 
+                page = new PageProperties { 
+                    id = pageId, 
+                    title = pageData.title, 
+                    index = pageData.index, 
+                    columnCount = pageData.columnCount, 
+                    // tableau → tableau 
+                    columnSizes = pageData.columnSizes ?? new string[0], 
+                    // ⭐ DUPLIQUER LE THEME ENVOYE PAR LE CLIENT 
+                    Theme = pageData.pageTheme 
+                }; 
+            } 
+            else { // // --- MISE A JOUR --- // 
+                page.title = pageData.title; 
+                page.index = pageData.index; 
+                page.columnCount = pageData.columnCount; 
+                page.columnSizes = pageData.columnSizes ?? new string[0]; 
+                // ⭐ NE PAS ECRASER LE THEME EXISTANT 
+                if (pageData.pageTheme != null) 
+                    page.Theme = pageData.pageTheme; 
+            } // // Sauvegarde // 
+            PageRepository.Save(page); 
+            // // --- REPONSE SOAP --- //
+            page.Theme = ThemeUtils.CleanTheme(page.Theme);
+            var flakes = FlakeRepository.GetFlakesByPage(page.id); 
+            System.Diagnostics.Debug.WriteLine("FLAKES COUNT = " + flakes.Count);
+            var result = new SavePageResult { 
+                ID = page.id, 
+                VersionNo = 1, 
+                Name = page.title, 
+                OrderNo = page.index, 
+                SharingStatus = 0, 
+                ColumnCount = page.columnCount, 
+                OwnerName = "", 
+                OwnerFullname = "", 
+                IsPublished = false, 
+                IsOwner = true, 
+                IsShared = false, 
+                CanMoveFlakes = true, 
+                CanAddFlake = true, 
+                CanEditFlake = true, 
+                CanDeleteFlake = true, 
+                CanChangeFlake = true, 
+                CanChangePage = true, // tableau → string 
+                ColumnSizes = page.columnSizes != null ? string.Join(",", page.columnSizes) : "", 
+                Modules = BuildModules(page.id), 
+                PageParts = new SavePageResultPagePart[0], 
+                // ⭐ RENVOYER LE THEME EXACT STOCKE SUR LA PAGE 
+                Theme = page.Theme 
+            }; 
+            return result;
+        }
+        [WebMethod] 
+        [ScriptMethod(UseHttpGet = true, ResponseFormat = ResponseFormat.Json)] 
+        public int SetCurrentPage(int pageId) { 
+            var my = MyRepository.Get(); 
+            my.Profile.CurrentPageID = pageId; 
+            MyRepository.Save(my); 
+            return 1; }
+        }
+
+        private Pageflakes.Services.SavePageResultModule[] BuildModules(int pageId) { 
+            var list = new List<Pageflakes.Services.SavePageResultModule>(); 
+            foreach (var m in Pageflakes.Data.FlakeRepository.GetFlakesByPage(pageId)) { 
+                list.Add(new Pageflakes.Services.SavePageResultModule { 
+                    id = m.id, 
+                    row = m.row, 
+                    col = m.col, 
+                    title = m.title, 
+                    url = m.url, 
+                    internalID = m.internalId, 
+                    pageID = m.pageId, 
+                    expanded = m.expanded, 
+                    Profiles = null, 
+                    PrivateProfiles = null, 
+                    ProtectedProfiles = null, 
+                    PublicProfiles = null 
+                }); 
+            } return list.ToArray(); 
+        } 
+
+
+
+
+
+
+    }
+
+
+
+    public static class ModuleParser {
+    
+        public static PageParts ParseModuleHtml(string flakeId,string URL,string filehtml)
+        {
+            PageParts parts = new PageParts();
+            HtmlDocument doc = new HtmlDocument();
+            string connString = ConfigurationManager.ConnectionStrings["PageflakesConnectionString"].ConnectionString;
+            string sql = @"SELECT * FROM dbo.Module2 WHERE url = @url";
+            string html = "";
+            using (SqlConnection conn = new SqlConnection(connString)) 
+            using (SqlCommand cmd = new SqlCommand(sql, conn)) { 
+                cmd.Parameters.AddWithValue("@url", URL); 
+                conn.Open();
+                using (SqlDataReader reader = cmd.ExecuteReader()) { 
+                    if (reader.Read()) { 
+                        // Métadonnées
+                        parts.id = flakeId; 
+                        parts.title = reader.IsDBNull(reader.GetOrdinal("title")) ? string.Empty : reader.GetString(reader.GetOrdinal("title")); 
+                        parts.url = reader.IsDBNull(reader.GetOrdinal("pageurl")) ? string.Empty : reader.GetString(reader.GetOrdinal("pageurl")); 
+                        parts.icon = reader.IsDBNull(reader.GetOrdinal("icon")) ? string.Empty : reader.GetString(reader.GetOrdinal("icon")); 
+                        
+                        doc.LoadHtml(filehtml);
+                            // ---------------------------------------------------------
+                                    // 1. LINK → StyleTag
+                                        // ---------------------------------------------------------
+                        var linkNodes = doc.DocumentNode.SelectNodes("//link");
+                        if (linkNodes != null){
+                            foreach (var link in linkNodes)
+                            {
+                                parts.styles.Add(new StyleTag
+                                {
+                                    id = link.GetAttributeValue("id", ""),
+                                    href = link.GetAttributeValue("href", ""),
+                                    content = "test" // jamais inline dans Pageflakes
+                                });
+                            }
+                        }
+                            // ---------------------------------------------------------
+                            // 2. SCRIPT → ScriptTag
+                            // ---------------------------------------------------------
+                        var scriptNodes = doc.DocumentNode.SelectNodes("//script");
+                        if (scriptNodes != null){
+                            foreach (var script in scriptNodes)
+                            {
+                                string id = script.GetAttributeValue("id", "");
+                                string src = script.GetAttributeValue("src", "");
+                                string content = script.InnerHtml ?? "";
+                                // Remplacement _PAGEFLAKES_
+                                if (!string.IsNullOrEmpty(content))
+                                    content = content.Replace("_PAGEFLAKES_", flakeId);
+                                    parts.scripts.Add(new ScriptTag{
+                                    id = id,
+                                    src = src,
+                                    content = content
+                                });
+                            }
+                        }
+                            // ---------------------------------------------------------
+                            // 3. flakeMeta → importUrl, exportUrl, xslUrl
+                            // ---------------------------------------------------------
+                        var metaNode = doc.DocumentNode.SelectSingleNode("//flakeMeta");
+                        if (metaNode != null){
+                            parts.exportUrl = metaNode.GetAttributeValue("exportUrl", "").Replace("__SITEPREFIX__", Pageflakes.Common.Constants.SITE_PREFIX); 
+                            parts.importUrl = metaNode.GetAttributeValue("importUrl", "").Replace("__SITEPREFIX__",Pageflakes.Common.Constants.SITE_PREFIX); 
+                            parts.xslUrl = metaNode.GetAttributeValue("xslUrl", "").Replace("__SITEPREFIX__",Pageflakes.Common.Constants.SITE_PREFIX);
+                        }
+                            // ---------------------------------------------------------
+                            // 4. BODY → PageParts.body
+                            // ---------------------------------------------------------
+                        var bodyNode = doc.DocumentNode.SelectSingleNode("//body");
+                        if (bodyNode != null){
+                            parts.body = bodyNode.InnerHtml.Trim();
+                        }
+                        else{
+                            parts.body =filehtml.ToString();
+                        }
+                    }                     
+                    else { 
+                        // Aucun module trouvé 
+                        parts.body = "<div class='error'>Aucun module trouvé pour cette URL.</div>"; 
+                        parts.id = flakeId; 
+                        parts.title = "Inconnu"; 
+                        parts.url = URL; 
+                        parts.icon = ""; 
+                        //page.texts = new ModuleTexts { schema = "", xml = "" }; 
+                    }
+                } 
+            } 
+            parts.Permission = new permission{
+                CanClose = true,
+                CanEdit = true,
+                CanCollapse = true,
+                CanDrag = true
+            };
+            return parts;
+        }
+
+    }
+
+
+            
+}
