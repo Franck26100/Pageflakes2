@@ -43,8 +43,7 @@ namespace Pageflakes.ObjectModel
         {
             Parts = new PageParts();
             Permission = new permission();
-        }
-        public string __type {get;set;}
+        }        
         public PageParts Parts{get;set;}
         public string id{get;set;}
         public int row {get;set;}

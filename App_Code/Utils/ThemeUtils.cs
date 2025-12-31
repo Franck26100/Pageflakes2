@@ -1,61 +1,38 @@
 using System;
 using System.Collections.Generic;
+using Pageflakes.ObjectModel;
 
 namespace Pageflakes.Utils
 {
     public static class ThemeUtils
+{
+    public static PageTheme2 CleanTheme(PageTheme2 theme)
     {
-        public static object CleanTheme(object theme)
+        if (theme == null)
+            return new PageTheme2();
+
+        // Clonage propre et typé
+        var clean = new PageTheme2
         {
-            if (theme == null)
-                return null;
+            ThemeID = theme.ThemeID,
+            ThemeName = theme.ThemeName,
+            VersionNo = theme.VersionNo,
+            CSS = theme.CSS,
+            PreviewGraphics = theme.PreviewGraphics,
+            PreviewHandlerUrl = theme.PreviewHandlerUrl,
+            ThemeHandlerUrl = theme.ThemeHandlerUrl,
+            ThemeShortcut = theme.ThemeShortcut,
+            IsCustomTheme = theme.IsCustomTheme,
+            CanEdit = theme.CanEdit,
+            CanDelete = theme.CanDelete,
 
-            // Le thème est désérialisé comme Dictionary<string, object>
-            var dict = theme as Dictionary<string, object>;
-            if (dict == null)
-                return theme;
+            // IMPORTANT : ne jamais copier Properties
+            // car Framework.js peut envoyer un JSON brut
+            Properties = null
+        };
 
-            // Nettoyage des champs simples
-            FixEmptyObject(dict, "ThemeName");
-            FixEmptyObject(dict, "CSS");
-            FixEmptyObject(dict, "ThemeShortcut");
-            FixEmptyObject(dict, "ThemeHandlerUrl");
-            FixEmptyObject(dict, "PreviewHandlerUrl");
-
-            // Nettoyage de Properties = {}
-            if (dict.ContainsKey("Properties"))
-            {
-                var props = dict["Properties"];
-                var p = props as Dictionary<string, object>;
-                if (p != null && p.Count == 0)
-                    dict["Properties"] = null;
-            }
-
-            // Nettoyage de PreviewGraphics = {}
-            if (dict.ContainsKey("PreviewGraphics"))
-            {
-                var pg = dict["PreviewGraphics"];
-                var p = pg as Dictionary<string, object>;
-                if (p != null && p.Count == 0)
-                    dict["PreviewGraphics"] = null;
-            }
-
-            return dict;
-        }
-
-        private static void FixEmptyObject(Dictionary<string, object> dict, string key)
-        {
-            if (!dict.ContainsKey(key))
-                return;
-
-            var value = dict[key];
-
-            // ASP.NET désérialise {} en Dictionary<string, object>
-            var empty = value as Dictionary<string, object>;
-            if (empty != null && empty.Count == 0)
-            {
-                dict[key] = ""; // remplacer {} par string vide
-            }
-        }
+        return clean;
     }
+}
+
 }

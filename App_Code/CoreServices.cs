@@ -200,93 +200,40 @@ namespace Pageflakes.ObjectModel
         }   
         // CreateNewPage
         [WebMethod]
-        public Pageflakes.ObjectModel.pageSetting CreateNewPage(string title, int index)
-        {
-            try
-            {
-                int newId = new Random().Next(1000, 9999);
+        public pageSetting CreateNewPage(string title, int index)
+{
+    // Récupérer le thème de la page précédente
+    var my = MyRepository.Get();
+    PageTheme2 inheritedTheme = new PageTheme2();
 
-                return new pageSetting
-                {
-                    ID = newId,
-                    VersionNo = 1,
-                    Name = title,
-                    OrderNo = index,
-                    SharingStatus = 0,
-                    ColumnCount = 3,
-                    OwnerName = "owner",
-                    OwnerFullname = "Owner Fullname",
-                    IsPublished = true,
-                    IsOwner = true,
-                    IsShared = false,
-                    Modules = new List<Module>
-                    {
-                        new Module
-                        {
-                            id = Guid.NewGuid().ToString(),
-                            row = 0,
-                            col = 0,
-                            title = "Sample Module",
-                            url = "http://example.com",
-                            internalID = 1,
-                            pageID = newId,
-                            expanded = true,
-                            Profiles = null,
-                            PrivateProfiles = null,
-                            ProtectedProfiles = null,
-                            PublicProfiles = null
-                        }
-                    },
-                    PageParts = new List<PageParts>
-                    {
-                        new PageParts
-                        {
-                            scripts = null,
-                            styles = null,
-                            body = "<div>Sample body</div>",
-                            id = Guid.NewGuid().ToString(),
-                            title = "Sample Part",
-                            url = "http://example.com",
-                            icon = "/images/icon.png",
-                            texts = null
-                        }
-                    },
-                    CanMoveFlakes = true,
-                    CanAddFlake = true,
-                    CanEditFlake = true,
-                    CanDeleteFlake = true,
-                    CanChangeFlake = true,
-                    CanChangePage = true,
-                    ColumnSizes = "33%,33%,34%"
-                };
-            }
-            catch (Exception ex)
-            {
-                return new pageSetting
-                {
-                    ID = -1,
-                    VersionNo = 0,
-                    Name = "Error: " + ex.Message,
-                    OrderNo = index,
-                    SharingStatus = 0,
-                    ColumnCount = 0,
-                    OwnerName = string.Empty,
-                    OwnerFullname = string.Empty,
-                    IsPublished = false,
-                    IsOwner = false,
-                    IsShared = false,
-                    Modules = new List<Module>(),
-                    PageParts = new List<PageParts>(),
-                    CanMoveFlakes = false,
-                    CanAddFlake = false,
-                    CanEditFlake = false,
-                    CanDeleteFlake = false,
-                    CanChangeFlake = false,
-                    CanChangePage = false,
-                    ColumnSizes = string.Empty
-                };
-            }
-        }
+    if (my.Profile.CurrentPageID > 0)
+    {
+        var previousPage = PageRepository.GetPage(my.Profile.CurrentPageID);
+        if (previousPage != null && previousPage.Theme != null)
+            inheritedTheme = ThemeUtils.CleanTheme(previousPage.Theme);
+    }
+
+    // IMPORTANT : on ne génère PAS d’ID positif ici
+    // Le Framework garde son ID négatif
+    var page = new pageSetting
+    {
+        ID = -1, // placeholder, remplacé par SavePage()
+        Name = title,
+        OrderNo = index,
+        ColumnCount = 3,
+        ColumnSizes = "33%,33%,33%",
+        Theme = inheritedTheme,
+        Modules = new List<Module>(),
+        PageParts = new List<PageParts>()
+    };
+
+    // NE PAS SAUVEGARDER
+    // NE PAS TOUCHER AU PROFIL
+
+    return page;
+}
+
+
         /*
         // ChangeTheme
         [WebMethod]
@@ -1609,26 +1556,48 @@ namespace Pageflakes.ObjectModel
         //Voir DB Pour Suppression en cascade des module et descendant
         [WebMethod]
         [ScriptMethod(UseHttpGet= true, ResponseFormat=ResponseFormat.Json)]
-        public int RemoveModule(int id)
-        {
-            // 1. Récupérer le flake via son ID interne (int) 
-            var flake = Pageflakes.Data.FlakeRepository.GetFlake(id); 
-            if (flake == null) { // Pageflakes renvoyait 0 si le module/flake n'existait pas 
-                return 0; 
-            } // 2. Supprimer le flake (et automatiquement son PagePart) 
-            Pageflakes.Data.FlakeRepository.DeleteFlake(id); // 3. Retourner 1 = succès 
-            return 1;
+        public int RemoveModule(int id) { // 1. Récupérer la page active 
+            var my = MyRepository.Get(); 
+            var currentPageId = my.Profile.CurrentPageID; 
+            if (currentPageId <= 0) return 1; 
+            var page = PageRepository.GetPage(currentPageId); 
+            if (page == null) return 1; 
+            // 2. Supprimer le module dans Modules (ID interne = int) 
+            if (page.Modules != null) { 
+                page.Modules.RemoveAll(m => m.internalID == id); 
+            } // 3. Supprimer les PageParts associés (ID client = "m12345") 
+            string moduleKey = "m" + id; 
+            if (page.PageParts != null) { 
+                page.PageParts.RemoveAll(p => p.id == moduleKey); 
+            } // 4. Sauvegarder la page 
+            PageRepository.Save(page); 
+            return 1; 
         }
         //VoirDB 
         [WebMethod]
         [ScriptMethod(UseHttpGet= true, ResponseFormat=ResponseFormat.Json)]
-        public void RemovePage(int pageId)
+        public int RemovePage(int pageId)
         {
-            // Récupérer la page 
-            var page = PageRepository.GetPage(pageId); 
-            if (page == null) return; // Pageflakes ne renvoyait pas d'erreur 
-            // Supprimer uniquement la page 
-            PageRepository.Delete(pageId); // SOAP vide : pas de retour
+            
+                var my = MyRepository.Get(); 
+                // 1. Supprimer la page (les modules ont déjà été supprimés) 
+                PageRepository.Delete(pageId); 
+                // 2. Mettre à jour PageOrder 
+                var order = new List<string>(); 
+                var raw = (my.Profile.PageOrder ?? "") .Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries); 
+                foreach (var p in raw) { 
+                    var trimmed = p.Trim(); 
+                    if (trimmed != pageId.ToString() && trimmed.Length > 0) order.Add(trimmed); 
+                } 
+                my.Profile.PageOrder = string.Join(",", order.ToArray()); 
+                // 3. Si la page supprimée était active → choisir une nouvelle page 
+                if (my.Profile.CurrentPageID == pageId) { 
+                    if (order.Count > 0) my.Profile.CurrentPageID = int.Parse(order[0]); 
+                    else my.Profile.CurrentPageID = 0; 
+                } // 4. Sauvegarder 
+                MyRepository.Save(my); // 5. Réponse simple 
+                return 1; 
+           
         }
         //Voir DB
         [WebMethod]
@@ -1658,57 +1627,107 @@ namespace Pageflakes.ObjectModel
         // Manque ResendVerificationEmail
         //Voir DB
         [WebMethod]
-        public void SaveLayout(PageProperties pageProperties, Flake[] modules) { 
-            if (pageProperties == null) 
-                throw new Exception("pageProperties is null"); 
-            if (modules == null) throw new Exception("flakes is null"); 
-            // --------------------------------------------------------- 
-            // 1. Charger ou créer la page 
-            // --------------------------------------------------------- 
-            var page = PageRepository.GetPage(pageProperties.id); 
-            if (page == null) { 
-                page = pageProperties; 
-            } 
-            else { 
-                page.index = pageProperties.index; 
-                page.title = pageProperties.title; 
-                page.columnCount = pageProperties.columnCount; 
-                page.columnSizes = pageProperties.columnSizes; 
-                page.Theme = pageProperties.Theme; 
-            } 
-            PageRepository.Save(page); 
-            // --------------------------------------------------------- 
-            // 2. Récupérer les flakes existants 
-            // --------------------------------------------------------- 
-            var existingFlakes = FlakeRepository .GetFlakesByPage(page.id) .ToDictionary(f => f.internalId); 
-            // --------------------------------------------------------- // 
-            //3. Mise à jour des flakes envoyés 
-            // --------------------------------------------------------- 
-            foreach (var fl in modules) { 
-                if (existingFlakes.ContainsKey(fl.internalId)) { 
-                    var f = existingFlakes[fl.internalId]; 
-                    f.pageId = fl.pageId; 
-                    f.col = fl.col; 
-                    f.row = fl.row; 
-                    f.expanded = fl.expanded; 
-                    f.isDirty = fl.isDirty; 
-                    FlakeRepository.UpdateFlake(f); 
-                    existingFlakes.Remove(fl.internalId); 
-                } 
-                else { 
-                    var newFlake = new Flake { 
-                        internalId = fl.internalId, 
-                        pageId = fl.pageId, 
-                        col = fl.col, 
-                        row = fl.row, 
-                        expanded = fl.expanded, 
-                        isDirty = fl.isDirty 
-                    }; 
-                    FlakeRepository.AddFlake(newFlake); 
-                } 
-            } // --------------------------------------------------------- 
-            // 4. Supprimer les flakes absents // --------------------------------------------------------- foreach (var leftover in existingFlakes.Values) { FlakeRepository.DeleteFlake(leftover.ID); } return 1;
+public int SaveLayout(PagePropertiesData pageProperties, Flake[] modules)
+{
+    if (pageProperties == null)
+        throw new Exception("pageProperties is null");
+
+    if (modules == null)
+        throw new Exception("modules is null");
+
+    // ---------------------------------------------------------
+    // 1. Charger ou créer la page (pageSetting)
+    // ---------------------------------------------------------
+    var page = PageRepository.GetPage(pageProperties.id);
+
+    if (page == null)
+    {
+        page = new pageSetting();
+        page.ID = pageProperties.id;
+    }
+
+    // Mise à jour des propriétés de la page
+    page.Name = pageProperties.title;
+    page.OrderNo = pageProperties.index;
+    page.ColumnCount = pageProperties.columnCount;
+
+    // Conversion tableau → CSV
+    if (pageProperties.columnSizes != null)
+        page.ColumnSizes = string.Join(",", pageProperties.columnSizes);
+    else
+        page.ColumnSizes = "";
+
+    // ---------------------------------------------------------
+    // 2. Conversion du thème (pageTheme = object JSON brut)
+    // ---------------------------------------------------------
+    if (pageProperties.pageTheme != null)
+    {
+        try
+        {
+            var serializer = new JavaScriptSerializer();
+            page.Theme = serializer.ConvertToType<PageTheme2>(pageProperties.pageTheme);
         }
+        catch
+        {
+            // fallback si le JSON contient des propriétés inconnues
+            page.Theme = new PageTheme2();
+        }
+    }
+
+    // Sauvegarde dans le repository interne
+    PageRepository.Save(page);
+
+    // ---------------------------------------------------------
+    // 3. Récupérer les flakes existants
+    // ---------------------------------------------------------
+    var existingFlakes = FlakeRepository
+        .GetFlakesByPage(page.ID)
+        .ToDictionary(f => f.internalId);
+
+    // ---------------------------------------------------------
+    // 4. Mise à jour des flakes envoyés
+    // ---------------------------------------------------------
+    foreach (var fl in modules)
+    {
+        if (existingFlakes.ContainsKey(fl.internalId))
+        {
+            var f = existingFlakes[fl.internalId];
+
+            f.pageId = fl.pageId;
+            f.col = fl.col;
+            f.row = fl.row;
+            f.expanded = fl.expanded;
+            f.isDirty = fl.isDirty;
+
+            FlakeRepository.UpdateFlake(f);
+            existingFlakes.Remove(fl.internalId);
+        }
+        else
+        {
+            var newFlake = new Flake
+            {
+                internalId = fl.internalId,
+                pageId = fl.pageId,
+                col = fl.col,
+                row = fl.row,
+                expanded = fl.expanded,
+                isDirty = fl.isDirty
+            };
+
+            FlakeRepository.AddFlake(newFlake);
+        }
+    }
+
+    // ---------------------------------------------------------
+    // 5. Supprimer les flakes absents
+    // ---------------------------------------------------------
+    foreach (var leftover in existingFlakes.Values)
+        FlakeRepository.DeleteFlake(leftover.internalId);
+
+    return 1;
+}
+
+
         [WebMethod]
         public int SaveModule(int pageId, Flake moduleProperties)
         {
@@ -1750,76 +1769,182 @@ namespace Pageflakes.ObjectModel
             return 1;
         }
         [WebMethod]
-        [ScriptMethod(ResponseFormat = ResponseFormat.Json)]
-        public SavePageResult SavePage(PageData pageData)
+[ScriptMethod(ResponseFormat = ResponseFormat.Json)]
+public SavePageResult SavePage(PageData pageData)
+{
+    if (pageData == null)
+        throw new Exception("pageData is null");
+
+    // ---------------------------------------------------------
+    // 1. Charger ou créer la pageSetting interne
+    // ---------------------------------------------------------
+    pageSetting page = null;
+
+    // Si ID négatif → nouvelle page
+    bool isNewPage = pageData.id < 0;
+
+    if (isNewPage)
+    {
+        page = new pageSetting();
+        page.ID = ModuleIdGenerator.GeneratePageId(); // ID positif officiel
+    }
+    else
+    {
+        page = PageRepository.GetPage(pageData.id) ?? new pageSetting();
+        page.ID = pageData.id;
+    }
+
+    // ---------------------------------------------------------
+    // 2. Mise à jour des propriétés de la page
+    // ---------------------------------------------------------
+    page.Name = pageData.title;
+    page.OrderNo = pageData.index;
+    page.ColumnCount = pageData.columnCount;
+
+    // Tableau → CSV
+    if (pageData.columnSizes != null)
+        page.ColumnSizes = string.Join(",", pageData.columnSizes);
+    else
+        page.ColumnSizes = "";
+
+    // ---------------------------------------------------------
+    // 3. Conversion du thème (JSON brut → PageTheme2)
+    // ---------------------------------------------------------
+    if (pageData.pageTheme != null)
+    {
+        try
         {
-            
-            if (pageData == null) 
-                throw new Exception("pageData is null"); 
-            bool isNewPage = (pageData.id < 0); 
-            int pageId = isNewPage ? ModuleIdGenerator.GeneratePageId() : pageData.id; 
-            var page = PageRepository.GetPage(pageId); 
-            // // --- CREATION --- // 
-            if (page == null) { 
-                page = new PageProperties { 
-                    id = pageId, 
-                    title = pageData.title, 
-                    index = pageData.index, 
-                    columnCount = pageData.columnCount, 
-                    // tableau → tableau 
-                    columnSizes = pageData.columnSizes ?? new string[0], 
-                    // ⭐ DUPLIQUER LE THEME ENVOYE PAR LE CLIENT 
-                    Theme = pageData.pageTheme 
-                }; 
-            } 
-            else { // // --- MISE A JOUR --- // 
-                page.title = pageData.title; 
-                page.index = pageData.index; 
-                page.columnCount = pageData.columnCount; 
-                page.columnSizes = pageData.columnSizes ?? new string[0]; 
-                // ⭐ NE PAS ECRASER LE THEME EXISTANT 
-                if (pageData.pageTheme != null) 
-                    page.Theme = pageData.pageTheme; 
-            } // // Sauvegarde // 
-            PageRepository.Save(page); 
-            // // --- REPONSE SOAP --- //
-            page.Theme = ThemeUtils.CleanTheme(page.Theme);
-            var flakes = FlakeRepository.GetFlakesByPage(page.id); 
-            System.Diagnostics.Debug.WriteLine("FLAKES COUNT = " + flakes.Count);
-            var result = new SavePageResult { 
-                ID = page.id, 
-                VersionNo = 1, 
-                Name = page.title, 
-                OrderNo = page.index, 
-                SharingStatus = 0, 
-                ColumnCount = page.columnCount, 
-                OwnerName = "", 
-                OwnerFullname = "", 
-                IsPublished = false, 
-                IsOwner = true, 
-                IsShared = false, 
-                CanMoveFlakes = true, 
-                CanAddFlake = true, 
-                CanEditFlake = true, 
-                CanDeleteFlake = true, 
-                CanChangeFlake = true, 
-                CanChangePage = true, // tableau → string 
-                ColumnSizes = page.columnSizes != null ? string.Join(",", page.columnSizes) : "", 
-                Modules = BuildModules(page.id), 
-                PageParts = new SavePageResultPagePart[0], 
-                // ⭐ RENVOYER LE THEME EXACT STOCKE SUR LA PAGE 
-                Theme = page.Theme 
-            }; 
-            return result;
+            var serializer = new JavaScriptSerializer();
+            page.Theme = serializer.ConvertToType<PageTheme2>(pageData.pageTheme);
         }
+        catch
+        {
+            page.Theme = new PageTheme2();
+        }
+    }
+
+    // Nettoyage du thème
+    page.Theme = ThemeUtils.CleanTheme(page.Theme);
+
+    // ---------------------------------------------------------
+    // 4. Sauvegarder la page dans le repository interne
+    // ---------------------------------------------------------
+    PageRepository.Save(page);
+
+    // ---------------------------------------------------------
+    // 5. Si nouvelle page → mettre à jour PageOrder + CurrentPageID
+    // ---------------------------------------------------------
+    if (isNewPage)
+    {
+        var my = MyRepository.Get();
+
+        var order = new List<string>();
+        var raw = (my.Profile.PageOrder ?? "")
+            .Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
+
+        foreach (var p in raw)
+        {
+            var trimmed = p.Trim();
+            if (trimmed.Length > 0)
+                order.Add(trimmed);
+        }
+
+        // Ajouter la nouvelle page
+        order.Add(page.ID.ToString());
+
+        my.Profile.PageOrder = string.Join(",", order.ToArray());
+        my.Profile.CurrentPageID = page.ID;
+
+        MyRepository.Save(my);
+    }
+
+    // ---------------------------------------------------------
+    // 6. Construire la réponse SavePageResult
+    // ---------------------------------------------------------
+    var result = new SavePageResult
+    {
+        ID = page.ID,
+        VersionNo = 1,
+        Name = page.Name,
+        OrderNo = page.OrderNo,
+        SharingStatus = 0,
+        ColumnCount = page.ColumnCount,
+        OwnerName = "",
+        OwnerFullname = "",
+        IsPublished = false,
+        IsOwner = true,
+        IsShared = false,
+        CanMoveFlakes = true,
+        CanAddFlake = true,
+        CanEditFlake = true,
+        CanDeleteFlake = true,
+        CanChangeFlake = true,
+        CanChangePage = true,
+
+        ColumnSizes = page.ColumnSizes ?? "",
+
+        // IMPORTANT : SavePage ne renvoie pas les modules
+        Modules = new SavePageResultModule[0],
+        PageParts = new SavePageResultPagePart[0],
+
+        Theme = ThemeUtils.CleanTheme(page.Theme)
+    };
+
+    return result;
+}
+[WebMethod]
+[ScriptMethod(ResponseFormat = ResponseFormat.Json)]
+public int SaveProfile(string name, string value)
+{
+    if (string.IsNullOrEmpty(name))
+        throw new Exception("name is null");
+
+    var my = MyRepository.Get();
+
+    switch (name)
+    {
+        case "PageOrder":
+            // Le Framework envoie une liste CSV
+            // Exemple : "1648789789,550547310"
+            my.Profile.PageOrder = value ?? "";
+            break;
+
+        default:
+            // D'autres propriétés pourraient exister dans Pageflakes original
+            // mais pour l'instant on ignore tout sauf PageOrder
+            break;
+    }
+
+    MyRepository.Save(my);
+
+    return 1;
+}
+
+
         [WebMethod] 
-        [ScriptMethod(UseHttpGet = true, ResponseFormat = ResponseFormat.Json)] 
-        public int SetCurrentPage(int pageId) { 
-            var my = MyRepository.Get(); 
-            my.Profile.CurrentPageID = pageId; 
+        [ScriptMethod(ResponseFormat = ResponseFormat.Json, UseHttpGet=true)] 
+        public int SetCurrentPage(int pageId) { // Charger le profil utilisateur 
+            var my = MyRepository.Get(); // Mettre à jour la page courante 
+            my.Profile.CurrentPageID = pageId; // --------------------------------------------------------- 
+            // Maintenir PageOrder cohérent 
+            // --------------------------------------------------------- 
+            var order = new List<string>(); 
+            var raw = (my.Profile.PageOrder ?? "") .Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries); 
+            foreach (var p in raw) { 
+                var trimmed = p.Trim(); 
+                if (trimmed.Length > 0) 
+                order.Add(trimmed); 
+            } 
+            var pageIdStr = pageId.ToString(); 
+            // Si la page n'est pas déjà dans PageOrder, on l’ajoute à la fin 
+            if (!order.Contains(pageIdStr)) order.Add(pageIdStr); 
+            my.Profile.PageOrder = string.Join(",", order.ToArray()); 
+            // Sauvegarder le profil 
             MyRepository.Save(my); 
-            return 1; }
+            // Réponse JSON simple 
+            return 1; 
         }
+
 
         private Pageflakes.Services.SavePageResultModule[] BuildModules(int pageId) { 
             var list = new List<Pageflakes.Services.SavePageResultModule>(); 
